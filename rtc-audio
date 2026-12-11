@@ -21,6 +21,9 @@ mic_up(){ pactl list sinks short | awk '{print $2}' | grep -qx rtc_mic_sink || p
   pactl list sources short | awk '{print $2}' | grep -qx rtc_mic || pactl load-module module-remap-source \
     source_name=rtc_mic master=rtc_mic_sink.monitor source_properties=device.description=RTC-Mic >/dev/null; }
 running(){ [ -f "$PIDF" ] && kill -0 "$(cat "$PIDF")" 2>/dev/null; }
+# 기본 장치 바꾸기: WirePlumber 가 조금 늦게 반영해서, 바뀔 때까지(최대 2초) 기다린다. 그래야 바로 다음 확인이 맞다
+set_default(){ local kind=$1 name=$2 i; pactl "set-default-$kind" "$name" || return 1
+  for i in $(seq 1 20); do [ "$(pactl "get-default-$kind")" = "$name" ] && return 0; sleep 0.1; done; return 1; }
 
 case "$1" in
   cert)
@@ -48,20 +51,20 @@ case "$1" in
             || { echo "서버 시작 실패 — $LOG"; tail -5 "$LOG"; exit 1; } ;;
   stop)
     running && kill "$(cat "$PIDF")"; rm -f "$PIDF"
-    [ -f "$PREV" ] && pactl set-default-sink "$(cat "$PREV")" 2>/dev/null && rm -f "$PREV"
-    [ -f "$PREVSRC" ] && pactl set-default-source "$(cat "$PREVSRC")" 2>/dev/null && rm -f "$PREVSRC"
+    [ -f "$PREV" ] && set_default sink "$(cat "$PREV")" 2>/dev/null && rm -f "$PREV"
+    [ -f "$PREVSRC" ] && set_default source "$(cat "$PREVSRC")" 2>/dev/null && rm -f "$PREVSRC"
     for m in $(mic_ids | sort -rn); do pactl unload-module "$m"; done
     m=$(mod_id); [ -n "$m" ] && pactl unload-module "$m"
     echo "꺼짐 (가상 스피커 제거, 기본 출력: $(pactl get-default-sink))" ;;
   all)
     [ -n "$(sink_id)" ] || { echo "먼저 start"; exit 1; }
     cur=$(pactl get-default-sink); [ "$cur" != rtc_speaker ] && echo "$cur" > "$PREV"
-    pactl set-default-sink rtc_speaker
-    src=$(pactl get-default-source); [ "$src" != rtc_mic ] && echo "$src" > "$PREVSRC"; pactl set-default-source rtc_mic
+    set_default sink rtc_speaker
+    src=$(pactl get-default-source); [ "$src" != rtc_mic ] && echo "$src" > "$PREVSRC"; set_default source rtc_mic
     echo "소리 → 브라우저, 마이크 ← 브라우저 (되돌리기: $0 local)" ;;
   local)
-    [ -f "$PREV" ] && pactl set-default-sink "$(cat "$PREV")" && rm -f "$PREV"
-    [ -f "$PREVSRC" ] && pactl set-default-source "$(cat "$PREVSRC")" && rm -f "$PREVSRC"
+    [ -f "$PREV" ] && set_default sink "$(cat "$PREV")" && rm -f "$PREV"
+    [ -f "$PREVSRC" ] && set_default source "$(cat "$PREVSRC")" && rm -f "$PREVSRC"
     echo "기본 출력: $(pactl get-default-sink) · 기본 입력: $(pactl get-default-source)" ;;
   test)
     ffmpeg -loglevel error -f lavfi -i "sine=frequency=660:duration=2" -ac 2 -ar 48000 -f wav - | paplay -d rtc_speaker ;;

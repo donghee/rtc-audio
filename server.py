@@ -88,7 +88,8 @@ PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8">
 html,body{margin:0;height:100%;background:#111;color:#eee;font-family:-apple-system,sans-serif;-webkit-user-select:none;user-select:none}
 #t{height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;cursor:pointer;-webkit-tap-highlight-color:transparent}
 #c{width:9rem;height:9rem;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:3.6rem;
-   background:#2a2a2a;transition:background .3s,box-shadow .3s}
+   background:#2a2a2a;transition:background .3s,box-shadow .3s;position:relative;overflow:hidden}
+#m{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}#e{position:relative}
 .on #c{background:#2d6cdf;box-shadow:0 0 0 .6rem rgba(45,108,223,.25)}
 .wait #c{background:#444}
 #s{margin-top:1.4rem;font-size:1rem;color:#999;min-height:1.3em}
@@ -97,7 +98,7 @@ html,body{margin:0;height:100%;background:#111;color:#eee;font-family:-apple-sys
 #h{position:fixed;bottom:1.2rem;width:100%;text-align:center;font-size:.8rem;color:#666}
 #h a{color:#8ab4f8}
 </style></head>
-<body><div id="t"><div id="c">🎧</div><div id="s">Tap to connect</div>
+<body><div id="t"><div id="c"><canvas id="m"></canvas><span id="e">🎧</span></div><div id="s">Tap to connect</div>
 <div id="i">On Linux this shows up as the output device <b>RTC-Speaker</b> and the input device <b>RTC-Mic</b>.<br>
 <code>rtc-audio all</code> makes RTC-Speaker and RTC-Mic the default output and input, so all Linux audio and the microphone go through this page.<br>
 <code>rtc-audio local</code> switches the defaults back to the original speaker and microphone.</div></div><div id="h"></div>
@@ -108,12 +109,47 @@ const t=document.getElementById('t'),c=document.getElementById('c'),s=document.g
 const canMic=window.isSecureContext&&navigator.mediaDevices;
 if(!canMic) h.innerHTML='Mic needs <a href="https://'+location.hostname+':8791/">https</a> · first time? Install the <a href="http://'+location.hostname+':8790/ca.crt">certificate</a>';
 let pc=null,mic=null;
-function set(state,text){t.className=state;c.textContent=state==='on'?(mic?'🎙':'🎧'):'🎧';s.textContent=text;}
-function stop(){pc&&pc.close();pc=null;mic&&mic.getTracks().forEach(x=>x.stop());mic=null;a.pause();set('','Tap to connect');}
+const e=document.getElementById('e'),m=document.getElementById('m'),g=m.getContext('2d');
+// 마이크 레벨: 브라우저가 잡은 마이크 소리(에코·잡음 제거, 자동 음량 뒤)를 원 안에 dBFS 로 그린다.
+//   수위 = RMS 레벨(-60~0 dBFS), 올라갈 때 50 ms · 내려갈 때 300 ms 로 따라간다.
+//   선 = 샘플 최고점, 1.5 초 멈췄다가 초당 20 dB 로 내려온다. -1 dBFS 를 넘으면 빨간색(거의 찢어짐).
+let ac=null,raf=0;
+function meter(stream){
+  ac=new (window.AudioContext||window.webkitAudioContext)();ac.resume();
+  const an=ac.createAnalyser();an.fftSize=2048;const z=ac.createGain();z.gain.value=0;   // 소리는 내지 않고 재기만(Safari 는 출력까지 이어야 돈다)
+  ac.createMediaStreamSource(stream).connect(an);an.connect(z);z.connect(ac.destination);
+  const buf=new Float32Array(an.fftSize);let P=1e-10,pk=-100,pkT=0,last=performance.now();
+  const y=d=>.06+.88*Math.min(1,Math.max(0,(d+60)/60));   // 원 위아래 끝은 좁아서 6% 씩 비운다
+  function draw(now){
+    const dt=Math.max(0,(now-last)/1000);last=now;
+    an.getFloatTimeDomainData(buf);let sum=0,mx=0;
+    for(let i=0;i<buf.length;i++){const v=buf[i];sum+=v*v;const q=Math.abs(v);if(q>mx)mx=q;}
+    const p=sum/buf.length;P+=(p-P)*(1-Math.exp(-dt/(p>P?0.05:0.3)));
+    const r=10*Math.log10(Math.max(P,1e-10)),pd=20*Math.log10(Math.max(mx,1e-5));
+    if(pd>=pk){pk=pd;pkT=now;}else if(now-pkT>1500)pk=Math.max(pd,pk-20*dt);
+    const W=m.clientWidth,H=m.clientHeight,k=window.devicePixelRatio||1;
+    if(m.width!==Math.round(W*k)){m.width=Math.round(W*k);m.height=Math.round(H*k);}
+    g.setTransform(k,0,0,k,0,0);g.clearRect(0,0,W,H);
+    const top=H*(1-y(r)),gr=g.createLinearGradient(0,top,0,H);
+    gr.addColorStop(0,'rgba(255,255,255,.38)');gr.addColorStop(1,'rgba(255,255,255,.10)');
+    g.fillStyle=gr;g.fillRect(0,top,W,H-top);
+    g.fillStyle='rgba(255,255,255,.55)';g.fillRect(0,top,W,1);
+    const py=H*(1-y(pk)),hw=.7*Math.sqrt(Math.max(0,(H/2)**2-(py-H/2)**2));   // 선 길이 = 그 높이의 원 폭의 70%
+    g.fillStyle=pk>-1?'#ff6b6b':'rgba(255,255,255,.9)';g.fillRect(W/2-hw,py-1,2*hw,2);
+    if(W>=100){g.font='600 '+Math.round(W*.08)+'px ui-monospace,Menlo,monospace';g.textAlign='center';
+      g.fillStyle='rgba(255,255,255,.85)';g.fillText((r<-99?'−∞':Math.round(r).toString().replace('-','−'))+' dBFS',W/2,H*.85);}
+    raf=requestAnimationFrame(draw);
+  }
+  raf=requestAnimationFrame(draw);
+}
+function unmeter(){cancelAnimationFrame(raf);raf=0;ac&&ac.close();ac=null;g.setTransform(1,0,0,1,0,0);g.clearRect(0,0,m.width,m.height);}
+function set(state,text){t.className=state;e.textContent=state==='on'?(mic?'🎙':'🎧'):'🎧';s.textContent=text;}
+function stop(){unmeter();pc&&pc.close();pc=null;mic&&mic.getTracks().forEach(x=>x.stop());mic=null;a.pause();set('','Tap to connect');}
 async function start(){
   const ms=new MediaStream();a.srcObject=ms;a.play().catch(()=>{});   // 누른 순간에 재생을 열어 둔다(iOS)
   set('wait','Connecting…');
-  if(canMic){try{mic=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true}});}catch(e){mic=null;}}
+  if(canMic){try{mic=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true}});}catch(err){mic=null;}}
+  if(mic) try{meter(mic);}catch(err){}
   pc=new RTCPeerConnection({iceServers:[]});
   if(mic) mic.getTracks().forEach(x=>pc.addTrack(x,mic)); else pc.addTransceiver('audio',{direction:'recvonly'});
   pc.ontrack=e=>{ms.addTrack(e.track);a.play().catch(()=>set('wait','Tap once more'));};

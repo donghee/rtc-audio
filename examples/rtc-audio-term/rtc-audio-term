@@ -1,6 +1,6 @@
 #!/bin/bash
-# rtc-audio-term: rtc-audio 페이지 아래에 tmux 세션 화면(보기 전용)을 붙인다
-#   rtc-audio-term start [tmux 세션]   ttyd 를 띄우고 rtc-audio 서버를 이 예제 서버로 다시 띄운다
+# rtc-audio-term: rtc-audio 페이지 아래에 tmux 세션 화면을 붙인다 (기본: 브라우저에서 입력도 됨)
+#   rtc-audio-term start [--read-only] [tmux 대상]   ttyd 를 띄우고 rtc-audio 서버를 이 예제 서버로 다시 띄운다
 #   rtc-audio-term stop                ttyd 를 끄고 rtc-audio 서버를 원래 것으로 다시 띄운다
 #   rtc-audio-term status
 E=$(cd "$(dirname "$(readlink -f "$0")")" && pwd); D=$(cd "$E/../.." && pwd); RTC=$D/rtc-audio
@@ -12,16 +12,24 @@ server_off(){ [ -f "$D/server.pid" ] && kill "$(cat "$D/server.pid")" 2>/dev/nul
 case "$1" in
   start)
     command -v ttyd >/dev/null || { echo "ttyd 가 없어요"; exit 1; }
-    T=${2:-$(tmux display-message -p '#{session_name}' 2>/dev/null)}
+    MODE=-W; LABEL="입력 가능"; [ "$2" = --read-only ] && { MODE=-R; LABEL="보기 전용"; shift; }
+    # 기본 대상: 이 명령을 실행한 tmux 창(pane ID, 예: %0). 이름이 바뀌어도 따라가고, 붙을 때 그 창을 보여 준다
+    T=${2:-${TMUX_PANE:-$(tmux display-message -p '#{session_name}' 2>/dev/null)}}
     tmux has-session -t "$T" 2>/dev/null || { echo "tmux 세션이 없어요: $T"; exit 1; }
+    WHERE=$(tmux display-message -p -t "$T" '#{session_name}:#{window_index}.#{pane_index}' 2>/dev/null)
     term_off
-    # -R: 브라우저 입력 막음. tmux read-only: 키 입력 무시. ignore-size: 원래 터미널 크기를 바꾸지 않음
-    nohup ttyd -R -i 127.0.0.1 -p "$TPORT" -b /tty -t fontSize=12 -t disableLeaveAlert=true -t disableResizeOverlay=true \
-      tmux attach -f read-only,ignore-size -t "$T" >>"$E/term.log" 2>&1 </dev/null &
+    # -W 입력 가능 / -R 보기 전용 (ttyd 가 막는다). tmux 는 read-only 로 붙이지 않는다:
+    # read-only 클라이언트가 가장 최근 클라이언트가 되면 다른 프로그램의 send-keys 가 "client is read-only" 로 실패한다
+    # ignore-size 를 쓰지 않는다: 브라우저에서 쓰는 동안 창이 브라우저 크기로 커진다(tmux window-size latest).
+    # 원래 터미널에서 다시 키를 치면 그쪽 크기로 돌아온다
+    # fontFamily 는 JSON 문자열("...")로 넘긴다: 그냥 넘기면 ttyd 가 첫 쉼표에서 잘라 'NF Icons' 만 남고,
+    # 일반 글자가 브라우저 기본(비고정폭) 글꼴로 그려져 칸이 넓어진다
+    nohup ttyd $MODE -i 127.0.0.1 -p "$TPORT" -b /tty -t fontSize=12 -t "fontFamily=\"'NF Icons',Menlo,Consolas,'Liberation Mono',Courier,monospace\"" -t disableLeaveAlert=true -t disableResizeOverlay=true \
+      tmux attach -t "$T" >>"$E/term.log" 2>&1 </dev/null &
     echo $! > "$TPIDF"; sleep 0.5
     term_running || { echo "ttyd 시작 실패 — $E/term.log"; tail -5 "$E/term.log"; exit 1; }
     server_off; RTC_AUDIO_SERVER=$E/rtc_audio_term.py "$RTC" start || exit 1
-    echo "터미널 화면 켜짐: tmux 세션 $T (보기 전용). 페이지를 새로고침하세요" ;;
+    echo "터미널 화면 켜짐: tmux $T = $WHERE ($LABEL). 페이지를 새로고침하세요" ;;
   stop)
     term_off; server_off; "$RTC" start; echo "터미널 화면 꺼짐. 페이지를 새로고침하세요" ;;
   status|*)

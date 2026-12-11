@@ -25,7 +25,10 @@ rtc-audio cert     # one-time https certificate for the microphone page (see bel
 
 ## Typical flow
 
-1. `rtc-audio status`. If the server is off, `rtc-audio start`.
+1. `T=~/src/github.com/donghee/rtc-audio/examples/rtc-audio-term/rtc-audio-term` (not on PATH), then `$T status`.
+   If the server or the terminal view is off, start with the terminal view: `$T start`.
+   Run it from your own shell: it attaches the pane it is run in (`$TMUX_PANE`), i.e. this Claude Code pane.
+   Use plain `rtc-audio start` only if the user asks for audio without the terminal.
 2. Tell the user the URL: `http://<ip>:8790` to listen only, `https://<ip>:8791` for listening + microphone.
 3. The user opens it in a browser and **taps the circle once**. The user has to do this step.
 4. If the user wants all Linux sound and mic to go through the browser: `rtc-audio all`. To undo: `rtc-audio local`.
@@ -66,8 +69,8 @@ If the IP or hostname changes, run `rtc-audio cert -f` and install the new CA on
 
 ## Examples
 
-- `examples/rtc-audio-term/rtc-audio-term start <tmux session>` shows that session read-only under the button (Claude Code output, voice input typed into it). `stop` goes back to the plain server. Reload the page after either.
-- Anyone on the network who opens the page sees the terminal. Say so before starting it.
+- `examples/rtc-audio-term/rtc-audio-term start [--read-only] [tmux target]` (the default way to start, see Typical flow) shows the tmux pane it was run in (or the given target) under the button (Claude Code output, voice input typed into it). The browser can type unless `--read-only`. `stop` goes back to the plain server. Reload the page after either.
+- Anyone on the network who opens the page sees the terminal, and can type into it without `--read-only`. Say so before starting it.
 
 ## Rules for the agent
 

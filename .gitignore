@@ -5,3 +5,4 @@ prev-default-sink
 prev-default-source
 .venv/
 __pycache__/
+nf-icons.woff2

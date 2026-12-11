@@ -44,3 +44,7 @@ Then on the phone:
 - iOS only allows audio playback and microphone access right after a tap, so one tap is always required.
 - Restarting the server disconnects the page; reload and tap again.
 - Phones can't act as AirPlay or Bluetooth audio receivers, which is why this uses WebRTC in the browser.
+
+## License
+
+MIT — see [LICENSE](LICENSE).

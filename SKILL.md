@@ -29,6 +29,9 @@ rtc-audio cert     # one-time https certificate for the microphone page (see bel
 2. Tell the user the URL: `http://<ip>:8790` to listen only, `https://<ip>:8791` for listening + microphone.
 3. The user opens it on the phone and **taps the circle once**. iOS only allows audio and the mic right after a tap, so this step cannot be automated.
 4. If the user wants all Linux sound and mic to go through the phone: `rtc-audio all`. To undo: `rtc-audio local`.
+   - `all` saves the original output/input in `prev-default-sink` / `prev-default-source` (running it twice keeps the originals); `local` restores them and deletes the files.
+   - Default changes are applied asynchronously by WirePlumber; the script waits until they are visible. If you check with `pactl get-default-*` yourself, give it a moment instead of assuming the change failed.
+   - Already-playing streams don't move to the new default; only new streams do.
 5. To check the speaker path, ask the user to connect, then run `rtc-audio test` and ask whether they heard a beep.
 
 ## Checking that it works (without the phone)

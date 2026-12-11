@@ -25,6 +25,15 @@ No app to install: open a page in Safari/Chrome on the same network and tap once
 
 Open `http://<linux-ip>:8790` on the phone and tap the circle to listen.
 
+### Default devices: `all` and `local`
+
+- `rtc-audio all` makes **RTC-Speaker** the default output and **RTC-Mic** the default input, so every app (and new audio streams) uses the browser.
+  The previous defaults are saved in `prev-default-sink` / `prev-default-source` next to the script. Running `all` again keeps the original devices; it never saves RTC itself.
+- `rtc-audio local` restores the saved output and input and deletes the saved files. `rtc-audio stop` does the same before removing the virtual devices.
+- PipeWire (WirePlumber) applies a default-device change a moment later, so the script waits (up to 2 s) until the new default is actually visible before reporting.
+- Streams that are already playing stay on their current device; only new streams follow the default.
+- If no browser is connected while `all` is active, Linux audio goes nowhere. Reconnect the page or run `rtc-audio local`.
+
 ### Microphone (needs https)
 
 Browsers only allow the microphone on https. Create a local certificate once:

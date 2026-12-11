@@ -1,6 +1,6 @@
 # rtc-audio
 
-Use a phone (or any browser) as a **speaker and microphone for Linux** over WebRTC.
+Use a web browser as a **speaker and microphone for Linux** over WebRTC.
 No app to install: open a page in Safari/Chrome on the same network and tap once.
 
 - Linux sees an output device **RTC-Speaker** and an input device **RTC-Mic** (PipeWire / PulseAudio virtual devices).
@@ -23,7 +23,7 @@ No app to install: open a page in Safari/Chrome on the same network and tap once
 ./rtc-audio stop     # stop the server and remove the virtual devices
 ```
 
-Open `http://<linux-ip>:8790` on the phone and tap the circle to listen.
+Open `http://<linux-ip>:8790` in a browser and tap the circle to listen.
 
 ### Default devices: `all` and `local`
 
@@ -61,7 +61,7 @@ Browsers only allow the microphone on https. Create a local certificate once:
 ./rtc-audio cert     # local CA limited (name constraints) to this host's name/IP; the CA key is deleted right after signing
 ```
 
-Then on the phone:
+Then on the browser's device (iPhone example):
 
 1. Open `http://<linux-ip>:8790/ca.crt` and install the profile.
 2. iOS: Settings → General → VPN & Device Management → install; then Settings → General → About → Certificate Trust Settings → enable it.
@@ -69,9 +69,8 @@ Then on the phone:
 
 ## Notes
 
-- iOS only allows audio playback and microphone access right after a tap, so one tap is always required.
+- Tap the circle once to start audio and the microphone.
 - Restarting the server disconnects the page; reload and tap again.
-- Phones can't act as AirPlay or Bluetooth audio receivers, which is why this uses WebRTC in the browser.
 
 ## License
 

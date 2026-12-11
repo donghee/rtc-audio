@@ -6,17 +6,19 @@ The rtc-audio page plays Linux sound and sends the browser's microphone to Linux
 
 ```
 phone / browser  ──mic──▶  RTC-Mic      ──▶  Claude Code voice (tap) ──▶ claude-voice-tap auto-sends
-     ▲   page: button + terminal (ttyd /tty/)                                    │
+     ▲   page: button + terminal (xterm.js /tty/)                                │
      └──speaker──  RTC-Speaker  ◀── mpv ◀── Stop hook (tts-on-stop.sh) reads the answer ◀┘
                                                  └─▶ then starts recording again (loop)
 ```
 
 It imports rtc-audio's `server.py` (`make_app`, `run`, `PAGE`), adds a terminal panel to the page,
-and relays [ttyd](https://github.com/tsl0922/ttyd) at `/tty/` on the same port.
+and serves its own terminal at `/tty/`: [xterm.js](https://github.com/xtermjs/xterm.js) in the page, and a
+WebSocket (`/tty/ws`) that runs `tmux attach -t <target>` in a pty for each browser.
 
 ## Requirements
 
-- Linux with PipeWire/PulseAudio, `tmux`, `ttyd`, `uv`, `jq`, `mpv`
+- Linux with PipeWire/PulseAudio, `tmux`, `uv`, `jq`, `mpv`
+- Internet once: the first start downloads pinned xterm.js files from the npm registry into `vendor/`
 - rtc-audio itself (`rtc-audio` on PATH)
 - Claude Code, run **inside tmux**
 - A Nerd Font on the Linux machine (for the status line icons, see below)
@@ -133,6 +135,30 @@ claude/claude-voice-tap done     # stop the auto-send watcher
 ```
 
 Reload the page after `start` or `stop`; both restart the server and drop the audio connection.
+The terminal reconnects by itself after a restart.
+
+## Pictures in the terminal
+
+```bash
+./imgcat photo.jpg                # in this terminal, 20 lines high (inside tmux: through passthrough)
+./imgcat photo.jpg 12             # 12 lines high
+./imgcat --browser photo.jpg 14   # only on the browsers attached to rtc-audio-term; exit 3 if none
+```
+
+`--browser` finds the tmux clients the server started (one per browser) and writes the picture straight to
+their ptys, over the top of the screen from line 2. tmux is not involved, so it also works while a full-screen
+program (for example Claude Code) runs in the pane; it stays until those lines are redrawn.
+
+`imgcat` sends the picture with the Kitty graphics protocol (PNG; other formats are converted with
+ImageMagick `magick`), which xterm.js's image addon draws. Inside tmux it goes through tmux passthrough
+(`set -g allow-passthrough on`) and places the picture directly. tmux does not know about it: `imgcat` keeps
+empty lines for it, and it stays until tmux redraws those lines. Other terminals on the same pane get it too.
+
+What does not work here (checked with tmux 3.8 and xterm.js 6.1.0-beta.340, addon-image 0.10.0-beta.335):
+
+- **`kitten icat` from inside tmux**: in tmux it uses Unicode placeholders, which the xterm.js image addon does
+  not support yet; the placeholders show as garbage. Use `imgcat`.
+- **Sixel from inside tmux**: only if tmux was built with sixel (`tmux display -p '#{sixel_support}'` prints 1).
 
 ## The page
 
@@ -144,9 +170,10 @@ Reload the page after `start` or `stop`; both restart the server and drop the au
 - **Nerd Font icons**: the server cuts the icon range out of a Nerd Font on this machine (`fc-match`, or
   `RTC_AUDIO_TERM_FONT=<file>`) and embeds it in the page with `unicode-range`, so only icons use it and the
   status line icons show on any device. The first start builds `nf-icons.woff2` (a few seconds).
-  The font list is passed to ttyd as a JSON string; unquoted, ttyd keeps only the first family and letters get wide.
-- ttyd listens on 127.0.0.1 only; the page relays it. `--read-only` is enforced by ttyd (`-R`), not by tmux,
-  so other programs can still send keys to the session.
+- **xterm.js**: version-pinned in `rtc_audio_term.py` (`XTERM`). The beta builds are used for the image addon's
+  Kitty support. Delete `vendor/` to download again after changing the versions.
+- **One tmux client per browser**: closing the page closes its client. `--read-only` is enforced by the server
+  (input from the page is dropped), not by tmux, so other programs can still send keys to the session.
 
 ## Security
 

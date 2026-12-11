@@ -1,0 +1,86 @@
+#!/usr/bin/env python3
+"""imgcat: show a picture in the rtc-audio-term browser terminal (xterm.js) with the Kitty graphics protocol.
+
+  imgcat FILE [ROWS]             in this terminal (also inside tmux, through passthrough)
+  imgcat --browser FILE [ROWS]   only on the browsers attached to the running rtc-audio-term server;
+                                 exits 3 if none is attached (use another viewer then)
+
+ROWS: lines to use (default 20); the width follows the aspect ratio.
+Non-PNG files are converted with ImageMagick (`magick`), since the protocol takes PNG.
+In tmux, plain `imgcat` goes through tmux passthrough (needs `set -g allow-passthrough on`) to every terminal on
+that pane; it keeps ROWS empty lines for the picture. `--browser` writes straight to each browser's pty
+(tmux is not involved) and draws over the top of the screen from line 2.
+Either way tmux does not know about the picture: it stays until tmux redraws those lines.
+"""
+import base64, os, subprocess, sys
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+
+
+def kitty(path, rows):
+    """Kitty graphics commands that send the picture and draw it ROWS lines high without moving the cursor."""
+    data = open(path, "rb").read()
+    if not data.startswith(b"\x89PNG"):   # PNG 가 아니면 바꾼다. 폭 1200px 로 줄여 보내는 양을 줄인다
+        data = subprocess.run(["magick", path + "[0]", "-resize", "1200x>", "png:-"], capture_output=True, check=True).stdout
+    b64 = base64.b64encode(data).decode()
+    chunks = [b64[i:i + 4096] for i in range(0, len(b64), 4096)]
+    # a=T 보내고 바로 그리기, f=100 PNG, r 줄 높이, C=1 커서를 옮기지 않음, q=2 응답 없음, m 이어지는 조각
+    return ["\033_G%sm=%d;%s\033\\" % ("a=T,f=100,r=%d,C=1,q=2," % rows if i == 0 else "", i < len(chunks) - 1, c)
+            for i, c in enumerate(chunks)]
+
+
+def browser_ttys():
+    """Ptys of the tmux clients that the rtc-audio-term server started, one per attached browser."""
+    try:
+        if not os.path.exists(os.path.join(HERE, "term.target")):   # 서버가 터미널 없이 돌고 있다
+            return []
+        top = int(open(os.path.join(HERE, "..", "..", "server.pid")).read())
+    except (OSError, ValueError):
+        return []
+    kids = {}
+    for p in filter(str.isdigit, os.listdir("/proc")):
+        try:
+            st = open("/proc/%s/stat" % p).read()
+        except OSError:
+            continue
+        name, rest = st[st.index("(") + 1:st.rindex(")")], st[st.rindex(")") + 2:].split()
+        kids.setdefault(int(rest[1]), []).append((int(p), name))
+    ttys, todo = [], [top]
+    while todo:   # 서버(uv) 아래를 따라 내려가며 tmux 클라이언트를 찾는다
+        for pid, name in kids.get(todo.pop(), []):
+            if name.startswith("tmux"):
+                try:
+                    ttys.append(os.readlink("/proc/%d/fd/0" % pid))
+                except OSError:
+                    pass
+            else:
+                todo.append(pid)
+    return ttys
+
+
+args = sys.argv[1:]
+to_browser = args[:1] == ["--browser"]
+args = args[1:] if to_browser else args
+if not args:
+    sys.exit(__doc__)
+path, rows = args[0], int(args[1]) if len(args) > 1 else 20
+
+if to_browser:
+    ttys = browser_ttys()
+    if not ttys:
+        print("imgcat: no browser attached to rtc-audio-term", file=sys.stderr); sys.exit(3)
+    seq = "\0337\033[2;1H" + "".join(kitty(path, rows)) + "\0338"   # 커서 저장, 2행 1열에 그리고, 되돌리기
+    for t in ttys:
+        try:
+            with open(t, "w") as f:
+                f.write(seq)
+            print("imgcat: sent to", t)
+        except OSError as e:
+            print("imgcat: %s: %s" % (t, e), file=sys.stderr)
+    sys.exit(0)
+
+wrap = (lambda s: "\033Ptmux;" + s.replace("\033", "\033\033") + "\033\\") if os.environ.get("TMUX") else (lambda s: s)
+sys.stdout.write("\n" * rows + "\033[%dA" % rows                    # 자리를 비우고 맨 위로 (tmux 도 커서를 같이 옮긴다)
+                 + "".join(wrap(c) for c in kitty(path, rows))
+                 + "\033[%dB\r" % rows)                              # 그림 아래로
+sys.stdout.flush()

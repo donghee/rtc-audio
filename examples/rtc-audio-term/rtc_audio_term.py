@@ -4,18 +4,44 @@
 # ///
 """rtc-audio-term: rtc-audio 페이지 아래에 tmux 터미널 화면을 붙인 예제 (기본: 입력 가능, --read-only 로 보기 전용).
 
-rtc-audio 의 server.py 를 import 해서 오디오는 그대로 쓰고,
-페이지에 터미널 칸을 넣고 /tty/ 경로로 ttyd(127.0.0.1)를 중계한다.
+rtc-audio 의 server.py 를 import 해서 오디오는 그대로 쓰고, 페이지에 터미널 칸(/tty/)을 넣는다.
+터미널은 xterm.js(베타: Kitty 그래픽·Sixel·iTerm 이미지)로 그리고, /tty/ws 웹소켓에서 pty 로
+`tmux attach -t <대상>` 을 띄워 잇는다. 대상: RTC_AUDIO_TERM_TARGET, 보기 전용: RTC_AUDIO_TERM_READONLY=1.
 실행은 같은 폴더의 rtc-audio-term start 로 한다.
 """
-import asyncio, base64, io, os, subprocess, sys
-from aiohttp import web, ClientSession, WSMsgType
+import asyncio, base64, fcntl, io, json, os, pty, signal, struct, subprocess, sys, tarfile, termios, urllib.request
+from aiohttp import web, WSMsgType
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..")))
 import server as rtc  # rtc-audio 본체
 
-TTY = "http://127.0.0.1:%d" % int(os.environ.get("RTC_AUDIO_TERM_PORT", "8792"))
 HERE = os.path.dirname(os.path.abspath(__file__))
+TARGET = os.environ.get("RTC_AUDIO_TERM_TARGET", "")
+READONLY = os.environ.get("RTC_AUDIO_TERM_READONLY") == "1"
+
+# xterm.js 와 애드온: 버전을 고정해 npm 저장소에서 처음 한 번 받아 vendor/ 에 둔다(폰은 인터넷 없이도 연다).
+# 이미지 애드온의 Kitty 그래픽 지원은 아직 베타판에만 있다.
+XTERM = [("@xterm/xterm", "6.1.0-beta.340", ["lib/xterm.mjs", "css/xterm.css"]),
+         ("@xterm/addon-fit", "0.12.0-beta.336", ["lib/addon-fit.mjs"]),
+         ("@xterm/addon-image", "0.10.0-beta.335", ["lib/addon-image.mjs"]),
+         ("@xterm/addon-unicode11", "0.10.0-beta.334", ["lib/addon-unicode11.mjs"])]
+VENDOR = os.path.join(HERE, "vendor")
+
+
+def vendor():
+    """vendor/<이름>-<버전>/ 에 필요한 파일만 꺼낸다. 이미 있으면 건너뛴다. {파일 이름: 경로} 를 돌려준다."""
+    files = {}
+    for pkg, ver, want in XTERM:
+        d = os.path.join(VENDOR, "%s-%s" % (pkg.split("/")[1], ver))
+        paths = [os.path.join(d, os.path.basename(w)) for w in want]
+        if not all(os.path.exists(p) for p in paths):
+            url = "https://registry.npmjs.org/%s/-/%s-%s.tgz" % (pkg, pkg.split("/")[1], ver)
+            with urllib.request.urlopen(url, timeout=60) as r, tarfile.open(fileobj=io.BytesIO(r.read())) as t:
+                os.makedirs(d, exist_ok=True)
+                for w, p in zip(want, paths):
+                    open(p, "wb").write(t.extractfile("package/" + w).read())
+        files.update({os.path.basename(p): p for p in paths})
+    return files
 
 
 def icon_font():
@@ -39,11 +65,52 @@ def icon_font():
     return b.getvalue()
 
 
-# ttyd 페이지에 넣을 글꼴: 아이콘 영역에만 쓰이고(unicode-range), 나머지 글자는 원래 글꼴로 그린다.
-# 페이지 안에 직접 넣어서 터미널이 그려지기 전에 준비된다
+# 터미널 페이지에 넣을 글꼴: 아이콘 영역에만 쓰이고(unicode-range), 나머지 글자는 원래 글꼴로 그린다
 _font = icon_font()
-FONT_CSS = ("<style>@font-face{font-family:'NF Icons';src:url(data:font/woff2;base64,%s) format('woff2');"
-            "unicode-range:U+E000-F8FF,U+F0000-FFFFD}</style>" % base64.b64encode(_font).decode()) if _font else ""
+FONT_CSS = ("@font-face{font-family:'NF Icons';src:url(data:font/woff2;base64,%s) format('woff2');"
+            "unicode-range:U+E000-F8FF,U+F0000-FFFFD}" % base64.b64encode(_font).decode()) if _font else ""
+FILES = vendor()
+
+TERM_PAGE = """<!doctype html><html><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<link rel="stylesheet" href="v/xterm.css">
+<style>%s
+html,body{margin:0;height:100%%;background:#000;overflow:hidden}#x{position:absolute;inset:0}</style></head>
+<body><div id="x"></div><script type="module">
+import {Terminal} from './v/xterm.mjs';
+import {FitAddon} from './v/addon-fit.mjs';
+import {ImageAddon} from './v/addon-image.mjs';
+import {Unicode11Addon} from './v/addon-unicode11.mjs';
+const RO=%s, el=document.getElementById('x');
+const term=new Terminal({fontSize:12,fontFamily:"'NF Icons',Menlo,Consolas,'Liberation Mono',Courier,monospace",
+  allowProposedApi:true,scrollback:1000,disableStdin:RO,theme:{background:'#000000'}});
+const fit=new FitAddon();term.loadAddon(fit);
+term.loadAddon(new Unicode11Addon());term.unicode.activeVersion='11';
+term.loadAddon(new ImageAddon());   // Sixel · iTerm 인라인 이미지 · Kitty 그래픽
+term.open(el);window.term=term;   // 개발자 도구에서 살펴볼 수 있게
+let ws=null;
+// 크기: 칸 수와 픽셀 크기를 같이 보낸다(이미지 도구가 픽셀 크기로 그림 크기를 정한다)
+function size(){if(ws&&ws.readyState===1)ws.send(JSON.stringify({cols:term.cols,rows:term.rows,w:el.clientWidth,h:el.clientHeight}));}
+function connect(){
+  ws=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+location.pathname.replace(/\\/?$/,'/')+'ws');
+  ws.binaryType='arraybuffer';
+  ws.onopen=()=>{fit.fit();size();};
+  ws.onmessage=e=>term.write(new Uint8Array(e.data));
+  ws.onclose=()=>setTimeout(connect,1500);   // 서버가 다시 켜지면 저절로 다시 붙는다
+}
+const enc=new TextEncoder();
+term.onData(d=>{if(!RO&&ws&&ws.readyState===1)ws.send(enc.encode(d));});
+term.onBinary(d=>{if(!RO&&ws&&ws.readyState===1)ws.send(Uint8Array.from(d,c=>c.charCodeAt(0)));});
+term.onResize(size);
+new ResizeObserver(()=>fit.fit()).observe(el);
+for(const ev of ['click','touchend'])el.addEventListener(ev,()=>term.focus());   // iOS: 탭할 때 포커스를 줘야 키보드가 뜬다
+// 탭 → 클릭: xterm.js 는 터치를 스크롤로 쓰느라 브라우저가 만드는 마우스 클릭을 막고, 탭은 자기 이벤트로만 알린다.
+// 그 탭 자리에 마우스 누름·뗌을 만들어 넘겨서 tmux 같은 프로그램이 클릭을 받게 한다(닫기 버튼, 창 고르기 등)
+const scr=el.querySelector('.xterm-screen');
+scr.addEventListener('-xterm-gesturetap',e=>{const o={clientX:e.pageX-scrollX,clientY:e.pageY-scrollY,button:0,bubbles:true,cancelable:true,view:window};
+  scr.dispatchEvent(new MouseEvent('mousedown',{...o,buttons:1}));scr.dispatchEvent(new MouseEvent('mouseup',{...o,buttons:0}));});
+connect();term.focus();
+</script></body></html>""" % (FONT_CSS, "true" if READONLY else "false")
 
 CSS = """#f{border:0;width:100%;flex:1;background:#000}
 body{display:flex;flex-direction:column}#t{height:auto;padding:1rem 0 .6rem}
@@ -54,37 +121,84 @@ PAGE = (rtc.PAGE
         .replace('<audio id="a"', '<iframe id="f" title="terminal" src="/tty/"></iframe>\n<audio id="a"', 1))
 
 
-async def tty(request):
-    """같은 주소로 ttyd 를 중계한다. 웹소켓(화면)과 일반 요청(페이지·스크립트) 둘 다."""
-    url = TTY + request.path_qs
-    async with ClientSession() as s:
-        if request.headers.get("Upgrade", "").lower() == "websocket":
-            ws = web.WebSocketResponse(protocols=("tty",))
-            await ws.prepare(request)
-            async with s.ws_connect(url, protocols=("tty",)) as up:
-                async def down():
-                    async for m in up:
-                        if m.type == WSMsgType.BINARY: await ws.send_bytes(m.data)
-                        elif m.type == WSMsgType.TEXT: await ws.send_str(m.data)
-                    await ws.close()
-                t = asyncio.ensure_future(down())
-                async for m in ws:
-                    if m.type == WSMsgType.BINARY: await up.send_bytes(m.data)
-                    elif m.type == WSMsgType.TEXT: await up.send_str(m.data)
-                t.cancel()
-            return ws
+async def term_page(request):
+    return web.Response(text=TERM_PAGE, content_type="text/html")
+
+
+async def term_file(request):
+    p = FILES.get(request.match_info["name"])
+    if not p:
+        raise web.HTTPNotFound()
+    return web.FileResponse(p, headers={"Content-Type": "text/css" if p.endswith(".css") else "text/javascript"})
+
+
+async def term_ws(request):
+    """브라우저 하나마다 pty 하나에 `tmux attach -t <대상>` 을 띄워 잇는다. 연결이 끊기면 그 tmux 클라이언트를 닫는다."""
+    ws = web.WebSocketResponse(max_msg_size=0)
+    await ws.prepare(request)
+    if not TARGET:
+        await ws.send_bytes(b"rtc-audio-term: no tmux target (RTC_AUDIO_TERM_TARGET)\r\n"); await ws.close(); return ws
+    peer, keys = request.remote, 0
+    rtc.log.info("tty %s: open (%s)", peer, request.headers.get("User-Agent", "")[:60])
+    pid, fd = pty.fork()
+    if pid == 0:   # 자식: 바로 tmux 로 바꾼다
+        os.environ["TERM"] = "xterm-256color"
         try:
-            async with s.get(url) as r:
-                body = await r.read()
-                if r.content_type == "text/html" and FONT_CSS:
-                    body = body.replace(b"</head>", FONT_CSS.encode() + b"</head>", 1)
-                return web.Response(body=body, status=r.status,
-                                    content_type=r.content_type, charset=r.charset)
+            os.execvp("tmux", ["tmux", "attach", "-t", TARGET])
+        finally:
+            os._exit(127)
+    loop, q = asyncio.get_running_loop(), asyncio.Queue()
+
+    def readable():
+        try:
+            data = os.read(fd, 65536)
         except OSError:
-            return web.Response(status=503, text="ttyd is not running (rtc-audio-term start)")
+            data = b""
+        q.put_nowait(data)
+        if not data:
+            loop.remove_reader(fd)
+    loop.add_reader(fd, readable)
+
+    async def pump():   # pty → 브라우저
+        while (data := await q.get()):
+            await ws.send_bytes(data)
+        await ws.close()
+    t = asyncio.ensure_future(pump())
+    try:
+        async for m in ws:   # 브라우저 → pty: 글자는 바이너리, 크기는 JSON 글
+            if m.type == WSMsgType.BINARY and not READONLY:
+                os.write(fd, m.data); keys += 1
+            elif m.type == WSMsgType.TEXT:
+                try:
+                    r = json.loads(m.data)
+                    c, rw = int(r["cols"]), int(r["rows"])
+                    w, h = min(int(r.get("w", 0)), 65535), min(int(r.get("h", 0)), 65535)
+                except (ValueError, KeyError, TypeError):
+                    continue
+                if c > 0 and rw > 0:
+                    fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", rw, c, w, h))
+    finally:
+        t.cancel(); loop.remove_reader(fd)
+        for sig in (signal.SIGHUP, signal.SIGTERM, signal.SIGKILL):
+            try:
+                os.kill(pid, sig)
+            except ProcessLookupError:
+                break
+            for _ in range(10):
+                if os.waitpid(pid, os.WNOHANG)[0]:
+                    break
+                await asyncio.sleep(0.05)
+            else:
+                continue
+            break
+        os.close(fd)
+        rtc.log.info("tty %s: closed (%d inputs)", peer, keys)   # 입력 내용은 남기지 않는다
+    return ws
 
 
 if __name__ == "__main__":
     app = rtc.make_app(PAGE)
-    app.router.add_get("/tty/{tail:.*}", tty)
+    app.router.add_get("/tty/", term_page)
+    app.router.add_get("/tty/ws", term_ws)
+    app.router.add_get("/tty/v/{name}", term_file)
     rtc.run(app)

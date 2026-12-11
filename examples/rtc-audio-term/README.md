@@ -137,6 +137,11 @@ claude/claude-voice-tap done     # stop the auto-send watcher
 Reload the page after `start` or `stop`; both restart the server and drop the audio connection.
 The terminal reconnects by itself after a restart.
 
+When you tap the circle and the microphone connects, the server runs `claude-voice-tap` on the target pane 3 s later,
+so Claude's voice input starts recording right away. It does so only when `claude-voice-tap --dry-run` says it would
+start recording: if it is already recording (tapping would stop and send) or there is typed text in the input box
+(tapping would send it), it skips. Off: `RTC_AUDIO_TERM_VOICE_TAP=0`; another script: `RTC_AUDIO_TERM_VOICE_TAP=<path>`.
+
 ## Pictures in the terminal
 
 ```bash

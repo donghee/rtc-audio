@@ -10,6 +10,7 @@ No app to install: open a page in Safari/Chrome on the same network and tap once
 ## Requirements
 
 - Linux with PipeWire (or PulseAudio) and `pactl`, `parec`, `pacat`, `ffmpeg`, `openssl`
+- [ttyd](https://github.com/tsl0922/ttyd) and tmux, for `rtc-audio term` (optional)
 - [uv](https://docs.astral.sh/uv/) — dependencies (`aiortc`, `aiohttp`) are declared inline in `server.py` and installed automatically
 
 ## Usage
@@ -20,6 +21,8 @@ No app to install: open a page in Safari/Chrome on the same network and tap once
 ./rtc-audio local    # switch defaults back to the original devices
 ./rtc-audio test     # play a 2 s test tone on RTC-Speaker
 ./rtc-audio status
+./rtc-audio term 3   # show tmux session 3 read-only at the bottom of the page
+./rtc-audio term off
 ./rtc-audio stop     # stop the server and remove the virtual devices
 ```
 
@@ -66,6 +69,13 @@ Then on the browser's device (iPhone example):
 1. Open `http://<linux-ip>:8790/ca.crt` and install the profile.
 2. iOS: Settings → General → VPN & Device Management → install; then Settings → General → About → Certificate Trust Settings → enable it.
 3. Open `https://<linux-ip>:8791` and tap the circle — listening and mic start together.
+
+### Terminal view: `term`
+
+- `rtc-audio term [session]` shows a tmux session inside the page, below the button. Without a session name it uses the current one.
+- Read-only: the browser cannot type, and the original terminal keeps its size (`tmux attach -f read-only,ignore-size`).
+- ttyd listens on 127.0.0.1 only; the page server relays it at `/tty/` on the same port.
+- `rtc-audio term off` turns it off; `rtc-audio stop` turns it off too. Reload the page after turning it on.
 
 ## Notes
 

@@ -19,8 +19,6 @@ rtc-audio local    # restore the saved default output and input
 rtc-audio test     # 2 s test tone on RTC-Speaker
 rtc-audio stop     # stop the server, remove the virtual devices, restore defaults
 rtc-audio cert     # one-time https certificate for the microphone page (see below)
-rtc-audio term [session]  # show a tmux session read-only in the page (ttyd on 127.0.0.1, relayed at /tty/)
-rtc-audio term off
 ```
 
 `start` prints the URLs. The server runs with `uv run --script server.py`; dependencies are declared inline, no venv.
@@ -66,11 +64,10 @@ On the browser's device (iPhone example):
 
 If the IP or hostname changes, run `rtc-audio cert -f` and install the new CA on that device again.
 
-## Terminal view
+## Examples
 
-- `rtc-audio term <session>` puts that tmux session under the button. Voice input typed by `claude-voice-tap` and Claude Code's output show up there.
-- The browser only reloads to pick it up; no server restart is needed.
-- Anyone on the network who opens the page sees the terminal. Say so before turning it on, and `rtc-audio term off` when done.
+- `examples/rtc-audio-term/rtc-audio-term start <tmux session>` shows that session read-only under the button (Claude Code output, voice input typed into it). `stop` goes back to the plain server. Reload the page after either.
+- Anyone on the network who opens the page sees the terminal. Say so before starting it.
 
 ## Rules for the agent
 

@@ -9,7 +9,7 @@
 실행: rtc-audio start   (가상 스피커가 없으면 만들고 이 서버를 띄운다)
 """
 import asyncio, fractions, json, logging, os, ssl, time
-from aiohttp import web, ClientSession, WSMsgType
+from aiohttp import web
 from aiortc import RTCPeerConnection, RTCSessionDescription, RTCConfiguration, MediaStreamTrack
 from aiortc.contrib.media import MediaRelay
 import av
@@ -19,7 +19,6 @@ SOURCE = os.environ.get("RTC_AUDIO_SOURCE", "rtc_speaker.monitor")
 HTTPS_PORT = int(os.environ.get("RTC_AUDIO_HTTPS_PORT", "8791"))
 MIC_SINK = os.environ.get("RTC_AUDIO_MIC_SINK", "rtc_mic_sink")     # 브라우저 마이크 소리를 여기에 재생 → "RTC-Mic" 입력으로 보인다
 CERTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "certs")
-HERE = os.path.dirname(os.path.abspath(__file__))
 RATE, CH, SAMPLES = 48000, 2, 960            # 20ms 씩
 BYTES = SAMPLES * CH * 2
 log = logging.getLogger("rtc-audio")
@@ -97,16 +96,11 @@ html,body{margin:0;height:100%;background:#111;color:#eee;font-family:-apple-sys
 #i b{color:#aaa;font-weight:600}#i code{color:#aaa;font-family:ui-monospace,monospace}
 #h{position:fixed;bottom:1.2rem;width:100%;text-align:center;font-size:.8rem;color:#666}
 #h a{color:#8ab4f8}
-#f{display:none;border:0;width:100%;background:#000}
-body.term #t{height:auto;padding:1rem 0 .6rem}body.term #c{width:4.5rem;height:4.5rem;font-size:1.8rem}
-body.term #s{margin-top:.5rem}body.term #i,body.term #h{display:none}
-body.term{display:flex;flex-direction:column}body.term #f{display:block;flex:1}
 </style></head>
 <body><div id="t"><div id="c">🎧</div><div id="s">Tap to connect</div>
 <div id="i">On Linux this shows up as the output device <b>RTC-Speaker</b> and the input device <b>RTC-Mic</b>.<br>
 <code>rtc-audio all</code> makes RTC-Speaker and RTC-Mic the default output and input, so all Linux audio and the microphone go through this page.<br>
 <code>rtc-audio local</code> switches the defaults back to the original speaker and microphone.</div></div><div id="h"></div>
-<iframe id="f" title="terminal"></iframe>
 <audio id="a" autoplay playsinline></audio>
 <script>
 // 버튼 하나: 누르면 듣기 + (https 면) 마이크를 한 연결로 켠다. 다시 누르면 끈다. 화면 어디를 눌러도 된다.
@@ -132,54 +126,8 @@ async function start(){
     body:JSON.stringify({sdp:pc.localDescription.sdp,type:pc.localDescription.type,mic:!!mic})});
   await pc.setRemoteDescription(await res.json());
 }
-// 터미널 화면(rtc-audio term)이 켜져 있으면 페이지 아래에 넣는다
-fetch('/term').then(r=>r.json()).then(j=>{if(j.port){document.getElementById('f').src='/tty/';document.body.classList.add('term');}}).catch(()=>{});
 t.onclick=async()=>{if(pc){stop();return;}try{await start();}catch(e){stop();s.textContent='Error: '+e;}};
 </script></body></html>"""
-
-
-async def index(request):
-    return web.Response(text=PAGE, content_type="text/html")
-
-
-async def term(request):
-    # rtc-audio term 이 띄운 ttyd 가 살아 있으면 그 포트를 알려 준다
-    try:
-        os.kill(int(open(os.path.join(HERE, "term.pid")).read()), 0)
-        return web.json_response({"port": int(os.environ.get("RTC_AUDIO_TERM_PORT", "8792"))})
-    except (OSError, ValueError):
-        return web.json_response({"port": None})
-
-
-TTY = "http://127.0.0.1:%d" % int(os.environ.get("RTC_AUDIO_TERM_PORT", "8792"))
-
-
-async def tty(request):
-    # 같은 주소로 ttyd(127.0.0.1 에만 열림)를 중계한다: 페이지와 같은 포트·인증서라 브라우저가 막지 않는다
-    url = TTY + request.path_qs
-    async with ClientSession() as s:
-        if request.headers.get("Upgrade", "").lower() == "websocket":
-            ws = web.WebSocketResponse(protocols=("tty",))
-            await ws.prepare(request)
-            async with s.ws_connect(url, protocols=("tty",)) as up:
-                async def down():
-                    async for m in up:
-                        if m.type == WSMsgType.BINARY: await ws.send_bytes(m.data)
-                        elif m.type == WSMsgType.TEXT: await ws.send_str(m.data)
-                    await ws.close()
-                t = asyncio.ensure_future(down())
-                async for m in ws:
-                    if m.type == WSMsgType.BINARY: await up.send_bytes(m.data)
-                    elif m.type == WSMsgType.TEXT: await up.send_str(m.data)
-                t.cancel()
-            return ws
-        try:
-            async with s.get(url) as r:
-                body = await r.read()
-                return web.Response(body=body, status=r.status,
-                                    content_type=r.content_type, charset=r.charset)
-        except OSError:
-            return web.Response(status=503, text="terminal is off (rtc-audio term)")
 
 
 async def ca(request):
@@ -219,15 +167,22 @@ async def on_shutdown(app):
         source_track.stop()
 
 
-if __name__ == "__main__":
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
+def make_app(page=PAGE):
+    """오디오 경로(/, /offer, /ca.crt)를 가진 앱. 다른 프로그램이 import 해서 페이지를 바꾸거나 경로를 더할 수 있다."""
     app = web.Application()
+
+    async def index(request):
+        return web.Response(text=page, content_type="text/html")
     app.router.add_get("/", index)
     app.router.add_post("/offer", offer)
     app.router.add_get("/ca.crt", ca)
-    app.router.add_get("/term", term)
-    app.router.add_get("/tty/{tail:.*}", tty)
     app.on_shutdown.append(on_shutdown)
+    return app
+
+
+def run(app):
+    """http(PORT)와 https(HTTPS_PORT)로 앱을 띄운다."""
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
 
     async def main():
         runner = web.AppRunner(app); await runner.setup()
@@ -238,3 +193,7 @@ if __name__ == "__main__":
         log.info("listening http :%d, https :%d (source %s, mic -> %s)", PORT, HTTPS_PORT, SOURCE, MIC_SINK)
         await asyncio.Event().wait()
     asyncio.run(main())
+
+
+if __name__ == "__main__":
+    run(make_app())

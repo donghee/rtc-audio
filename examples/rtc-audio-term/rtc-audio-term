@@ -1,0 +1,29 @@
+#!/bin/bash
+# rtc-audio-term: rtc-audio 페이지 아래에 tmux 세션 화면(보기 전용)을 붙인다
+#   rtc-audio-term start [tmux 세션]   ttyd 를 띄우고 rtc-audio 서버를 이 예제 서버로 다시 띄운다
+#   rtc-audio-term stop                ttyd 를 끄고 rtc-audio 서버를 원래 것으로 다시 띄운다
+#   rtc-audio-term status
+E=$(cd "$(dirname "$(readlink -f "$0")")" && pwd); D=$(cd "$E/../.." && pwd); RTC=$D/rtc-audio
+TPORT=${RTC_AUDIO_TERM_PORT:-8792}; TPIDF=$E/term.pid
+term_running(){ [ -f "$TPIDF" ] && kill -0 "$(cat "$TPIDF")" 2>/dev/null; }
+term_off(){ term_running && kill "$(cat "$TPIDF")"; rm -f "$TPIDF"; }
+server_off(){ [ -f "$D/server.pid" ] && kill "$(cat "$D/server.pid")" 2>/dev/null; rm -f "$D/server.pid"; sleep 1; }
+
+case "$1" in
+  start)
+    command -v ttyd >/dev/null || { echo "ttyd 가 없어요"; exit 1; }
+    T=${2:-$(tmux display-message -p '#{session_name}' 2>/dev/null)}
+    tmux has-session -t "$T" 2>/dev/null || { echo "tmux 세션이 없어요: $T"; exit 1; }
+    term_off
+    # -R: 브라우저 입력 막음. tmux read-only: 키 입력 무시. ignore-size: 원래 터미널 크기를 바꾸지 않음
+    nohup ttyd -R -i 127.0.0.1 -p "$TPORT" -b /tty -t fontSize=12 -t disableLeaveAlert=true -t disableResizeOverlay=true \
+      tmux attach -f read-only,ignore-size -t "$T" >>"$E/term.log" 2>&1 </dev/null &
+    echo $! > "$TPIDF"; sleep 0.5
+    term_running || { echo "ttyd 시작 실패 — $E/term.log"; tail -5 "$E/term.log"; exit 1; }
+    server_off; RTC_AUDIO_SERVER=$E/rtc_audio_term.py "$RTC" start || exit 1
+    echo "터미널 화면 켜짐: tmux 세션 $T (보기 전용). 페이지를 새로고침하세요" ;;
+  stop)
+    term_off; server_off; "$RTC" start; echo "터미널 화면 꺼짐. 페이지를 새로고침하세요" ;;
+  status|*)
+    "$RTC" status; echo "터미널 화면: $(term_running && echo 켜짐 || echo 꺼짐)" ;;
+esac

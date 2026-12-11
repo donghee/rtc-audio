@@ -7,11 +7,10 @@
 #   rtc-audio local     원래 스피커·마이크로 되돌림
 #   rtc-audio test      시험음 2초를 RTC-Speaker 로 재생
 #   rtc-audio cert      https(마이크)용 인증서를 만든다: 이 컴퓨터 이름·IP 로만 쓸 수 있게 제한한 CA + 서버 인증서.
-#                       CA 키는 만든 직후 지운다. certs/ca.crt 를 브라우저 기기에 설치하고 신뢰로 켠다
-#   rtc-audio term [tmux 세션]   그 tmux 세션 화면을 페이지 안에 보기 전용으로 띄운다 (ttyd 를 127.0.0.1 에만, 페이지가 /tty/ 로 중계)
-#   rtc-audio term off           터미널 화면을 끈다
+#                       CA 키는 만든 직후 지운다. certs/ca.crt 를 휴대폰에 설치하고 신뢰로 켠다
 D=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
 PORT=${RTC_AUDIO_PORT:-8790}
+SERVER=${RTC_AUDIO_SERVER:-$D/server.py}   # 다른 서버 파일(예: examples/)로 바꿔 띄울 수 있다
 PIDF=$D/server.pid; LOG=$D/server.log; PREV=$D/prev-default-sink; PREVSRC=$D/prev-default-source
 ip_addr(){ ip -4 route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<NF;i++) if($i=="src"){print $(i+1); exit}}'; }
 sink_id(){ pactl list sinks short | awk '$2=="rtc_speaker"{print $1}'; }
@@ -23,9 +22,6 @@ mic_up(){ pactl list sinks short | awk '{print $2}' | grep -qx rtc_mic_sink || p
   pactl list sources short | awk '{print $2}' | grep -qx rtc_mic || pactl load-module module-remap-source \
     source_name=rtc_mic master=rtc_mic_sink.monitor source_properties=device.description=RTC-Mic >/dev/null; }
 running(){ [ -f "$PIDF" ] && kill -0 "$(cat "$PIDF")" 2>/dev/null; }
-TPORT=${RTC_AUDIO_TERM_PORT:-8792}; TPIDF=$D/term.pid
-term_running(){ [ -f "$TPIDF" ] && kill -0 "$(cat "$TPIDF")" 2>/dev/null; }
-term_off(){ term_running && kill "$(cat "$TPIDF")"; rm -f "$TPIDF"; }
 # 기본 장치 바꾸기: WirePlumber 가 조금 늦게 반영해서, 바뀔 때까지(최대 2초) 기다린다. 그래야 바로 다음 확인이 맞다
 set_default(){ local kind=$1 name=$2 i; pactl "set-default-$kind" "$name" || return 1
   for i in $(seq 1 20); do [ "$(pactl "get-default-$kind")" = "$name" ] && return 0; sleep 0.1; done; return 1; }
@@ -43,32 +39,19 @@ case "$1" in
     openssl x509 -req -in server.csr -CA ca.crt -CAkey ca.key -CAcreateserial -days 397 -out server.crt -extfile ext.cnf 2>/dev/null
     openssl verify -CAfile ca.crt server.crt >/dev/null && shred -u ca.key && rm -f server.csr ca.srl ext.cnf && chmod 600 server.key )
     echo "인증서 만듦: $C (이름 $H, IP $IP). 폰에서 http://$IP:$PORT/ca.crt 받아 설치 → 인증서 신뢰 설정에서 켜기" ;;
-  term)
-    if [ "$2" = off ]; then term_off; echo "터미널 화면 꺼짐"; exit 0; fi
-    command -v ttyd >/dev/null || { echo "ttyd 가 없어요"; exit 1; }
-    T=${2:-$(tmux display-message -p '#{session_name}' 2>/dev/null)}
-    tmux has-session -t "$T" 2>/dev/null || { echo "tmux 세션이 없어요: $T"; exit 1; }
-    term_off
-    # -R: 브라우저 입력 막음. tmux read-only: 키 입력 무시. ignore-size: 원래 터미널 크기를 바꾸지 않음
-    nohup ttyd -R -i 127.0.0.1 -p "$TPORT" -b /tty \
-      -t fontSize=12 -t disableLeaveAlert=true -t disableResizeOverlay=true \
-      tmux attach -f read-only,ignore-size -t "$T" >>"$D/term.log" 2>&1 </dev/null &
-    echo $! > "$TPIDF"; sleep 0.5
-    term_running && echo "터미널 화면 켜짐: tmux 세션 $T → 페이지 아래 (보기 전용)" \
-                 || { echo "ttyd 시작 실패 — $D/term.log"; tail -5 "$D/term.log"; exit 1; } ;;
   start)
     [ -n "$(sink_id)" ] || pactl load-module module-null-sink sink_name=rtc_speaker \
       sink_properties=device.description=RTC-Speaker rate=48000 channels=2 >/dev/null
     mic_up
     if ! running; then
       : > "$LOG"   # 시작 확인을 새 기록으로만 하려고 비운다
-      nohup uv run --quiet --script "$D/server.py" >>"$LOG" 2>&1 </dev/null &   # .venv 없이: 의존성은 server.py 머리에 (uv 캐시)
+      nohup uv run --quiet --script "$SERVER" >>"$LOG" 2>&1 </dev/null &   # .venv 없이: 의존성은 server.py 머리에 (uv 캐시)
       echo $! > "$PIDF"; for i in $(seq 1 60); do grep -q "listening http" "$LOG" 2>/dev/null && break; sleep 0.5; done   # 첫 실행은 uv 가 패키지를 받느라 오래 걸린다
     fi
     running && echo "켜짐: 스피커 http://$(ip_addr):$PORT · 마이크까지 https://$(ip_addr):8791 (입력 장치 이름: RTC-Mic)" \
             || { echo "서버 시작 실패 — $LOG"; tail -5 "$LOG"; exit 1; } ;;
   stop)
-    running && kill "$(cat "$PIDF")"; rm -f "$PIDF"; term_off
+    running && kill "$(cat "$PIDF")"; rm -f "$PIDF"
     [ -f "$PREV" ] && set_default sink "$(cat "$PREV")" 2>/dev/null && rm -f "$PREV"
     [ -f "$PREVSRC" ] && set_default source "$(cat "$PREVSRC")" 2>/dev/null && rm -f "$PREVSRC"
     for m in $(mic_ids | sort -rn); do pactl unload-module "$m"; done
@@ -88,6 +71,5 @@ case "$1" in
     ffmpeg -loglevel error -f lavfi -i "sine=frequency=660:duration=2" -ac 2 -ar 48000 -f wav - | paplay -d rtc_speaker ;;
   status|*)
     echo "가상 스피커: $([ -n "$(sink_id)" ] && echo 있음 || echo 없음) · 서버: $(running && echo "실행 중 (:$PORT)" || echo 꺼짐) · 기본 출력: $(pactl get-default-sink) · 기본 입력: $(pactl get-default-source)"
-    running && echo "주소: http://$(ip_addr):$PORT"
-    term_running && echo "터미널 화면: 켜짐 (페이지 아래)" ;;
+    running && echo "주소: http://$(ip_addr):$PORT" ;;
 esac

@@ -34,6 +34,25 @@ Open `http://<linux-ip>:8790` on the phone and tap the circle to listen.
 - Streams that are already playing stay on their current device; only new streams follow the default.
 - If no browser is connected while `all` is active, Linux audio goes nowhere. Reconnect the page or run `rtc-audio local`.
 
+### Virtual devices
+
+`rtc-audio start` creates three PipeWire/PulseAudio devices with `pactl load-module`:
+
+| Name | Kind | Shown as | Role |
+|---|---|---|---|
+| `rtc_speaker` | null sink | RTC-Speaker | Output. Its monitor is streamed to the browser. |
+| `rtc_mic_sink` | null sink | RTC-Mic-Sink | The browser's microphone is played into it. |
+| `rtc_mic` | remap source of `rtc_mic_sink.monitor` | RTC-Mic | Input that apps record from. |
+
+- They are not persistent: after a reboot or a PipeWire restart, run `rtc-audio start` again (and `rtc-audio all` if you want them as defaults).
+- `rtc-audio stop` restores the saved defaults and unloads the three modules.
+- To remove them by hand:
+
+  ```bash
+  pactl list modules short | grep -E 'rtc_speaker|rtc_mic'   # module ids
+  pactl unload-module <id>                                     # repeat for each
+  ```
+
 ### Microphone (needs https)
 
 Browsers only allow the microphone on https. Create a local certificate once:

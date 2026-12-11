@@ -1,0 +1,7 @@
+certs/
+*.log
+*.pid
+prev-default-sink
+prev-default-source
+.venv/
+__pycache__/

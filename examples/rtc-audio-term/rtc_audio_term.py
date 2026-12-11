@@ -75,8 +75,22 @@ TERM_PAGE = """<!doctype html><html><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
 <link rel="stylesheet" href="v/xterm.css">
 <style>%s
-html,body{margin:0;height:100%%;background:#000;overflow:hidden}#x{position:absolute;inset:0}</style></head>
-<body><div id="x"></div><script type="module">
+html,body{margin:0;height:100%%;background:#000;overflow:hidden}body{display:flex;flex-direction:column}
+#w{flex:1;min-height:0;position:relative}#x{position:absolute;inset:0}
+#kb{position:absolute;right:.6rem;bottom:.6rem;z-index:10;width:2.6rem;height:2.3rem;padding:0;border:0;border-radius:.5rem;
+  background:rgba(45,108,223,.55);color:#fff;display:flex;align-items:center;justify-content:center;-webkit-tap-highlight-color:transparent}
+#kb:active,.open #kb{background:#2d6cdf}
+#k{display:none;margin:0;padding:.3rem .4rem;background:#1a1a1a;border-top:1px solid #333}
+.open #k{display:flex}
+#k input{flex:1;min-width:0;height:2.2rem;box-sizing:border-box;padding:0 .5rem;font-size:16px;color:#eee;background:#000;
+  border:1px solid #444;border-radius:.4rem}
+.ro #kb,.ro #k{display:none}</style></head>
+<body><div id="w"><div id="x"></div>
+<button type="button" id="kb" aria-label="keyboard"><svg width="22" height="16" viewBox="0 0 22 16"
+ fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><rect x="1" y="1" width="20" height="14" rx="2.5"/>
+ <path d="M5.5 5h0M9 5h0M12.5 5h0M16 5h0M5.5 8.5h0M9 8.5h0M12.5 8.5h0M16 8.5h0M7 12h8"/></svg></button></div>
+<form id="k" autocomplete="off"><input id="ki" placeholder="한글 입력 → Enter" autocapitalize="off" autocorrect="off"
+ spellcheck="false" enterkeyhint="send"></form><script type="module">
 import {Terminal} from './v/xterm.mjs';
 import {FitAddon} from './v/addon-fit.mjs';
 import {ImageAddon} from './v/addon-image.mjs';
@@ -99,7 +113,8 @@ function connect(){
   ws.onclose=()=>setTimeout(connect,1500);   // 서버가 다시 켜지면 저절로 다시 붙는다
 }
 const enc=new TextEncoder();
-term.onData(d=>{if(!RO&&ws&&ws.readyState===1)ws.send(enc.encode(d));});
+function send(d){if(!RO&&ws&&ws.readyState===1)ws.send(enc.encode(d));}
+term.onData(send);
 term.onBinary(d=>{if(!RO&&ws&&ws.readyState===1)ws.send(Uint8Array.from(d,c=>c.charCodeAt(0)));});
 term.onResize(size);
 new ResizeObserver(()=>fit.fit()).observe(el);
@@ -109,6 +124,15 @@ for(const ev of ['click','touchend'])el.addEventListener(ev,()=>term.focus());  
 const scr=el.querySelector('.xterm-screen');
 scr.addEventListener('-xterm-gesturetap',e=>{const o={clientX:e.pageX-scrollX,clientY:e.pageY-scrollY,button:0,bubbles:true,cancelable:true,view:window};
   scr.dispatchEvent(new MouseEvent('mousedown',{...o,buttons:1}));scr.dispatchEvent(new MouseEvent('mouseup',{...o,buttons:0}));});
+// 아래 입력줄: iOS 한글 입력기는 xterm.js 에서 자모가 흩어진다(xterm.js #6284). 여기서 브라우저 입력으로 완성한 글을
+// Enter 에 한꺼번에 터미널에 넣는다. 빈 칸에서 Enter 는 터미널에 Enter. 폼 제출을 쓰는 건 조합이 끝난 뒤에 오기 때문
+if(RO)document.body.classList.add('ro');
+const ki=document.getElementById('ki');
+const kb=document.getElementById('kb');
+kb.onpointerdown=e=>e.preventDefault();   // 버튼이 포커스를 가져가지 않게
+// 처음엔 터미널 위에 떠 있는 버튼만. 누르면 아래에 입력칸이 열리고 키보드가 뜬다. 다시 누르면 닫고 터미널로 돌아간다
+kb.onclick=()=>{if(document.body.classList.toggle('open'))ki.focus();else{ki.blur();term.focus();}};
+document.getElementById('k').onsubmit=e=>{e.preventDefault();if(ki.value){send(ki.value);ki.value='';}else send('\\r');};
 connect();term.focus();
 </script></body></html>""" % (FONT_CSS, "true" if READONLY else "false")
 

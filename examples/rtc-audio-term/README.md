@@ -175,6 +175,21 @@ What does not work here (checked with tmux 3.8 and xterm.js 6.1.0-beta.340, addo
 - **One tmux client per browser**: closing the page closes its client. `--read-only` is enforced by the server
   (input from the page is dropped), not by tmux, so other programs can still send keys to the session.
 
+## Korean input on iPhone / iPad (known issue, workaround)
+
+On iOS and iPadOS, Korean typed into the terminal comes out as separate jamo (ㅎㅏㄴ instead of 한).
+This is an xterm.js bug, not tmux or this server: the iOS Korean keyboard composes a syllable by replacing
+the text it just typed (`insertReplacementText`), and xterm.js drops those replacements, so only the first
+jamo reaches the terminal. See xterm.js issues [#6284](https://github.com/xtermjs/xterm.js/issues/6284)
+and [#3836](https://github.com/xtermjs/xterm.js/issues/3836) (both open as of 2026-12-11).
+Every browser on iOS/iPadOS uses WebKit, so switching browsers does not help.
+
+Workaround for now: an **input line under the terminal**. At first only a keyboard button floats over the
+terminal (bottom right); tap it to open the input line at the bottom, type Korean there (the phone's keyboard composes it normally), and press Enter:
+the finished text goes into the terminal at once. The line stays open; tap the button again to close it.
+Enter on an empty input line sends Enter to the terminal, so Enter twice submits. Remove the input line
+once xterm.js fixes the bug.
+
 ## Security
 
 Anyone on the network who opens the page sees the terminal, and without `--read-only` can type into it —

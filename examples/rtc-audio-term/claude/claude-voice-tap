@@ -1,0 +1,67 @@
+#!/bin/bash
+# claude-voice-tap (simple): start/stop Claude Code voice input (tap mode) in a tmux pane by sending Space,
+# and auto-send when the dictated text stays the same for a moment.
+#
+#   claude-voice-tap [%pane]   Space in that pane: starts recording, or stops it and sends. The pane is saved.
+#   claude-voice-tap done      stop the auto-send watcher (call it from the UserPromptSubmit hook)
+#   claude-voice-tap status    recording / idle for the saved pane
+#
+# Recording is read from the screen: Claude Code shows "● REC" two lines above the input line ("❯").
+# Auto-send: CLAUDE_VOICE_AUTOSEND_MS (default 3000, 0 = off). The countdown goes to $STATE for statusline.sh.
+PANE_FILE=~/.cache/claude-voice-pane
+STATE=~/.cache/claude-voice-autosend   # "<pane> <ms of last text change> <AUTO_SEND_MS> <chars>"
+WATCH=~/.cache/claude-voice-watch      # pid of the running watcher
+AUTO_SEND_MS=${CLAUDE_VOICE_AUTOSEND_MS:-3000}
+UI_PROMPT='❯'; UI_REC='● REC'; UI_RULE='─'; UI_METER='▁▂▃▄▅▆▇█'   # Claude Code screen; fix here if the UI changes
+mkdir -p ~/.cache
+
+now_ms(){ local t=${EPOCHREALTIME//[.,]/}; echo $((10#$t / 1000)); }
+snap(){   # last 12 non-empty lines of the pane, and the row of the input line
+  PLAIN=$(tmux capture-pane -p -t "$1" 2>/dev/null | sed 's/\xc2\xa0/ /g' | grep -v '^\s*$' | tail -12)
+  ROW=$(printf '%s\n' "$PLAIN" | grep -n "^$UI_PROMPT" | tail -1 | cut -d: -f1); }
+recording(){ [ -n "$ROW" ] && [ "$ROW" -gt 2 ] && printf '%s\n' "$PLAIN" | sed -n "$((ROW - 2))p" | grep -qF "$UI_REC"; }
+box_text(){   # text in the input box (all lines up to the rule below), without the level meter and spaces
+  printf '%s\n' "$PLAIN" | sed -n "${ROW},\$p" | sed "1!{/^$UI_RULE/,\$d}" | sed "s/^.*$UI_PROMPT//" \
+    | sed -E "s/[${UI_METER}[:space:]]+//g" | tr -d '\n'; }
+
+watch_stop(){ [ -f "$WATCH" ] && kill "$(cat "$WATCH")" 2>/dev/null; rm -f "$WATCH" "$STATE"; }
+watch(){   # wait for recording; while it runs, press Space once the text has been quiet for AUTO_SEND_MS
+  local pane=$1 t0=$SECONDS started="" last="" text changed
+  changed=$(now_ms)
+  while [ $((SECONDS - t0)) -lt 620 ]; do            # Claude Code records 10 minutes at most
+    snap "$pane"
+    if ! recording; then
+      [ -n "$started" ] && break                    # recording ended
+      [ $((SECONDS - t0)) -ge 5 ] && break          # it never started
+      sleep 0.4; continue
+    fi
+    started=1
+    [ "$AUTO_SEND_MS" = 0 ] && { sleep 0.5; continue; }
+    text=$(box_text)
+    [ "$text" != "$last" ] && { last=$text; changed=$(now_ms); }
+    echo "$pane $changed $AUTO_SEND_MS ${#text}" > "$STATE"
+    if [ -n "$text" ] && [ $(( $(now_ms) - changed )) -ge "$AUTO_SEND_MS" ]; then
+      tmux send-keys -t "$pane" Space; break         # stop recording and send
+    fi
+    sleep 0.2
+  done
+  rm -f "$STATE"; [ "$(cat "$WATCH" 2>/dev/null)" = "$BASHPID" ] && rm -f "$WATCH"
+}
+
+case "$1" in
+  done) watch_stop; exit 0;;
+  status) p=$(cat "$PANE_FILE" 2>/dev/null); [ -n "$p" ] && snap "$p" && recording && echo recording || echo idle; exit 0;;
+  -h|--help) sed -n '2,10p' "$0"; exit 0;;
+esac
+pane=${1:-$(cat "$PANE_FILE" 2>/dev/null)}
+[ -n "$pane" ] || { echo "no pane: claude-voice-tap %N" >&2; exit 1; }
+[ "$(tmux display -p -t "$pane" '#{pane_current_command}' 2>/dev/null)" = claude ] || { echo "claude is not running in $pane" >&2; exit 1; }
+echo "$pane" > "$PANE_FILE"   # saved only once it is a claude pane
+
+snap "$pane"
+if recording; then
+  tmux send-keys -t "$pane" Space                   # stop and send; the watcher sees REC go away and exits
+else
+  watch_stop; tmux send-keys -t "$pane" Space        # start recording
+  ( watch "$pane" ) >/dev/null 2>&1 & echo $! > "$WATCH"; disown
+fi

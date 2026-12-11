@@ -146,7 +146,8 @@ The terminal reconnects by itself after a restart.
 ```
 
 `--browser` finds the tmux clients the server started (one per browser) and writes the picture straight to
-their ptys, over the top of the screen from line 2. tmux is not involved, so it also works while a full-screen
+their ptys, over the top of the screen from line 2. It sends to every attached browser: it cannot tell which one
+(if any) the person is actually looking at, so let the person ask for it ("show it in the browser"). tmux is not involved, so it also works while a full-screen
 program (for example Claude Code) runs in the pane; it stays until those lines are redrawn.
 
 `imgcat` sends the picture with the Kitty graphics protocol (PNG; other formats are converted with

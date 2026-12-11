@@ -71,9 +71,12 @@ If the IP or hostname changes, run `rtc-audio cert -f` and install the new CA on
 
 - `examples/rtc-audio-term/rtc-audio-term start [--read-only] [tmux target]` (the default way to start, see Typical flow) shows the tmux pane it was run in (or the given target) under the button (Claude Code output, voice input typed into it). The browser can type unless `--read-only`. `stop` goes back to the plain server. Reload the page after either.
 - Anyone on the network who opens the page sees the terminal, and can type into it without `--read-only`. Say so before starting it.
-- While rtc-audio-term is in use, pictures from the file-preview tool don't show well in the browser terminal.
-  Then show pictures with `examples/rtc-audio-term/imgcat --browser <file> [rows]` (Kitty graphics, sent straight to
-  each attached browser; exits 3 if none is attached). For a PDF, make a PNG of the page first (`pdftoppm -png`).
+- Pictures from the file-preview tool don't show well in the rtc-audio-term browser terminal. When the user says
+  "브라우저로" (or otherwise asks for the browser), show the picture with
+  `examples/rtc-audio-term/imgcat --browser <file> [rows]` (Kitty graphics, sent straight to every attached browser;
+  exits 3 if none is attached). For a PDF, make a PNG of the page first (`pdftoppm -png`).
+  Otherwise use file-preview. An attached browser does not mean the user is looking at it (a tab can stay open on
+  another device), and with several attached you can't tell which one they are watching; so don't decide from that.
 
 ## Rules for the agent
 

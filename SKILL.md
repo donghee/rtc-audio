@@ -50,6 +50,7 @@ rtc-audio cert     # one-time https certificate for the microphone page (see bel
 | https page shows a certificate error | The CA is not installed or not trusted on the phone (see below), or the IP changed after `cert` was made. |
 | Every restart drops the phone | Expected. Restarting the server closes WebRTC sessions. |
 | Echo from phone speaker into phone mic | Use headphones on the phone. The page enables browser echo cancellation, but it is not guaranteed. |
+| One app (e.g. `mpv`, TTS) still plays elsewhere (HDMI, old speaker) after `all` | WirePlumber remembers each app's last output and ignores the default for it (`~/.local/state/wireplumber/stream-properties`, e.g. `application.id:mpv`). Check with `pactl list sink-inputs` (look at `Sink:` and `application.name`). Fix: while that app is playing, `pactl move-sink-input <id> rtc_speaker`; WirePlumber then remembers RTC-Speaker for it. After `rtc-audio local` the app keeps going to RTC-Speaker until you move it back the same way. |
 
 ## Microphone certificate (one time)
 

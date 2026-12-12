@@ -35,10 +35,11 @@ def is_owner(n):
 
 def port(): return int(os.environ.get("RTC_AUDIO_PHONE_PORT") or 8792)
 
-def new_outgoing(sec):
-    """거는 전화(call.py) 하나에만 쓰는 값. 서버는 이 값을 아는 연결만 우리가 건 전화로 본다."""
+def new_outgoing(sec, relay="", to=""):
+    """거는 전화(call.py) 하나에만 쓰는 값. 서버는 이 값을 아는 연결만 우리가 건 전화로 본다.
+    relay: 받은 통화를 가상 장치 대신 넘길 이 컴퓨터의 ws:// 주소 (auto-call-assistant). to: 건 번호 (녹음 파일 이름에 쓴다)."""
     once = secrets.token_urlsafe(32)
-    write(DIR / "outgoing", json.dumps({"once": once, "until": time.time() + sec}))
+    write(DIR / "outgoing", json.dumps({"once": once, "until": time.time() + sec, "relay": relay, "to": to}))
     return once
 
 def outgoing():
@@ -46,6 +47,10 @@ def outgoing():
     try: d = json.loads((DIR / "outgoing").read_text())
     except (OSError, ValueError): return ""
     return d["once"] if time.time() < d["until"] else ""
+
+def outgoing_info(key):
+    try: return json.loads((DIR / "outgoing").read_text()).get(key, "") if outgoing() else ""
+    except (OSError, ValueError): return ""
 
 def is_outgoing(once):
     now = outgoing()

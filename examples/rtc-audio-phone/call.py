@@ -29,7 +29,7 @@ def main(to):
     if not (Path(__file__).parent / "phone.ready").exists(): sys.exit("전화 서비스가 꺼져 있어요. 먼저 rtc-audio phone")
     if on_call(): sys.exit("이미 통화 중이에요")
     if auth.outgoing(): sys.exit("방금 건 전화가 아직 울리고 있어요")
-    once = auth.new_outgoing(RING + 30)
+    once = auth.new_outgoing(RING + 30, to=to)
     try:
         d = api("POST", "", {"To": to, "From": auth.kat()["number"], "Timeout": RING, "Method": "GET",
                              "Url": "https://" + auth.url().removeprefix("wss://") + "?call=" + once})

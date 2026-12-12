@@ -8,6 +8,7 @@ from array import array
 from pathlib import Path
 
 import edge_tts
+from websockets.asyncio.client import connect
 from websockets.asyncio.server import serve
 
 import auth
@@ -33,6 +34,7 @@ VOICE = os.environ.get("RTC_AUDIO_PHONE_VOICE", "ko-KR-SunHiNeural")
 STT_MODEL = os.environ.get("RTC_AUDIO_PHONE_STT_MODEL", "gpt-4o-mini-transcribe")
 WORKDIR = os.environ.get("RTC_AUDIO_PHONE_WORKDIR", str(Path.home()))
 MAX_CALL_SEC = 1800
+RECORD = os.environ.get("RTC_AUDIO_PHONE_RECORD") or str(Path.home() / ".local/share/rtc-audio-phone/recordings")      # 통화 녹음을 둘 폴더. 0 이면 안 한다
 TOOLS = "Read,Glob,Grep,WebSearch"
 HOME = str(Path.home())
 # 홈의 숨김 파일(키·토큰·셸 기록)과 흔한 비밀 파일은 읽지 못하게 한다.
@@ -289,6 +291,50 @@ class Bridge:
                 except ProcessLookupError: pass
                 await p.wait()
 
+# ── 녹음 ────────────────────────────────────────────────
+class Recorder:
+    """통화를 wav 로 남긴다: 왼쪽은 전화한 사람, 오른쪽은 그 사람이 들은 소리. 8kHz 16비트, 한 시간에 약 115MB.
+    받은 20ms 조각이 시계다. 보낸 소리는 kat 이 하듯 차례로 줄을 세워 두었다가 한 조각씩 꺼내 나란히 적는다."""
+    LO, HI = bytes(v & 255 for v in ULAW), bytes(v >> 8 & 255 for v in ULAW)
+
+    def __init__(self, frm, to):
+        self.out, self.buf, self.wav = bytearray(), bytearray(), None
+        if RECORD == "0": return
+        try:
+            d = Path(RECORD); d.mkdir(mode=0o700, parents=True, exist_ok=True)
+            self.path = d / f"{time.strftime('%Y%m%d-%H%M%S')}_{auth.norm(frm) or 'unknown'}-to-{auth.norm(to) or 'unknown'}.wav"
+            self.file = os.fdopen(os.open(self.path, os.O_RDWR | os.O_CREAT | os.O_EXCL, 0o600), "w+b")
+            self.wav = wave.open(self.file, "wb")
+            self.wav.setnchannels(2); self.wav.setsampwidth(2); self.wav.setframerate(8000)
+        except OSError as e: self.fail(e)
+
+    def fail(self, e):      # 녹음이 안 돼도 통화는 계속한다
+        log.error("녹음 실패: %s", type(e).__name__); self.wav = None
+
+    def sent(self, ulaw):
+        if self.wav: self.out += ulaw
+    def clear(self): self.out.clear()
+
+    def got(self, ulaw):
+        if not self.wav: return
+        n = len(ulaw); ours = bytes(self.out[:n]).ljust(n, b"\xff"); del self.out[:n]
+        x = bytearray(4 * n); x[0::4], x[1::4] = ulaw.translate(self.LO), ulaw.translate(self.HI); x[2::4], x[3::4] = ours.translate(self.LO), ours.translate(self.HI)
+        self.buf += x
+        if len(self.buf) >= 32000: self.write()      # 1초마다 적는다. 서버가 갑자기 꺼져도 거기까지는 남는다
+
+    def write(self):
+        try: self.wav.writeframes(bytes(self.buf)); self.buf.clear()
+        except OSError as e: self.fail(e)
+
+    def close(self):
+        if not self.wav: return
+        self.write()
+        if self.wav:
+            sec = self.wav.getnframes() // 8000
+            self.wav.close(); self.file.close(); self.wav = None
+            self.path.rename(self.path.with_name(f"{self.path.stem}_{sec // 60}m{sec % 60:02d}s.wav"))      # 끝나야 길이를 안다
+            log.info("녹음 저장 (%d초)", sec)
+
 # ── 통화 ────────────────────────────────────────────────
 class Call:
     active = None
@@ -297,8 +343,11 @@ class Call:
         self.ws, self.vad, self.claude = ws, Vad(), Claude()
         self.turn, self.marks, self.n = None, set(), 0
         self.bridge = Bridge() if MODE == "bridge" else None
+        self.rec = None
 
     async def send(self, **m):
+        if self.rec and m["event"] == "media": self.rec.sent(base64.b64decode(m["media"]["payload"]))
+        elif self.rec and m["event"] == "clear": self.rec.clear()
         await self.ws.send(json.dumps(m))
 
     async def say(self, text):
@@ -389,11 +438,13 @@ class Call:
                     p = m["start"].get("customParameters", {})
                     if getattr(self.ws, "outgoing", False):      # 토큰 없이 온 연결: 우리가 방금 건 전화여야 한다
                         if not auth.is_outgoing(p.get("once", "")): log.warning("건 적이 없는 전화: 끊음"); return
+                        p = {"From": auth.kat()["number"], "To": auth.outgoing_info("to")}
                         auth.end_outgoing(); log.info("건 전화를 상대가 받음")
                     elif auth.any_caller(): log.warning("아무 번호나 받는 중 (끄기: auth.py any off)")
                     elif p.get("CallerIdRestricted") == "true" or not auth.is_owner(p.get("From", "")):
                         log.warning("허용되지 않은 발신 번호: 끊음"); return
                     started = True
+                    self.rec = Recorder(p.get("From", ""), p.get("To") or auth.kat()["number"])
                     log.info("통화 시작")
                     if not self.bridge: await self.claude.start()
                     self.begin(self.run_bridge() if self.bridge else self.say("안녕하세요. 말씀하세요."))
@@ -401,10 +452,10 @@ class Call:
                     continue
                 elif ev == "mark":
                     self.marks.discard(m["mark"]["name"])
-                elif ev == "media" and self.bridge:
-                    self.bridge.feed(base64.b64decode(m["media"]["payload"]))
                 elif ev == "media":
-                    what, audio = self.vad.feed(base64.b64decode(m["media"]["payload"]))
+                    frame = base64.b64decode(m["media"]["payload"]); self.rec.got(frame)
+                    if self.bridge: self.bridge.feed(frame); continue
+                    what, audio = self.vad.feed(frame)
                     if what == "start" and (self.marks or (self.turn and not self.turn.done())):
                         await self.hush()
                     elif what == "end":
@@ -418,9 +469,30 @@ class Call:
             if getattr(self, "tap", None): self.tap.cancel()      # 끊긴 뒤에 녹음을 켜지 않는다
             await self.claude.stop()
             if self.bridge: await self.bridge.stop()
+            if self.rec: self.rec.close()
             log.info("통화 끝")
 
+async def relay(ws, url):
+    """건 전화를 다른 프로그램에 그대로 넘긴다. 가상 장치도 Claude 도 거치지 않으므로, 받은 사람은 이 컴퓨터에 아무것도 시킬 수 없다."""
+    async for raw in ws:
+        m = json.loads(raw)
+        if m.get("event") == "start": break
+    else: return
+    if not auth.is_outgoing(m["start"].get("customParameters", {}).get("once", "")):
+        log.warning("건 적이 없는 전화: 끊음"); return
+    auth.end_outgoing(); log.info("건 전화를 상대가 받음: 넘긴다")
+    async def pipe(a, b):
+        async for x in a: await b.send(x)
+    async with connect(url, max_size=2**20) as to:
+        m["start"]["customParameters"].pop("once"); await to.send(json.dumps(m))
+        ts = [asyncio.create_task(pipe(ws, to)), asyncio.create_task(pipe(to, ws))]
+        await asyncio.wait(ts, return_when=asyncio.FIRST_COMPLETED, timeout=MAX_CALL_SEC)
+        for t in ts: t.cancel()
+        await asyncio.gather(*ts, return_exceptions=True)
+    log.info("넘긴 통화 끝")
+
 async def handler(ws):
+    if getattr(ws, "relay", ""): return await relay(ws, ws.relay)      # 다른 통화 중이어도 된다
     if Call.active:
         log.warning("이미 통화 중: 거절"); return
     Call.active = call = Call(ws)
@@ -447,7 +519,7 @@ def gate(conn, req):
         log.warning("접속 거절: 경로가 /stream 이 아님 (%r, 접속한 곳=%s)", path[:60], peer)
         return conn.respond(404, "not found\n")
     if ok_ip and not got and auth.outgoing():      # VoiceML 로 이은 연결에는 토큰이 없다. start 의 일회용 값으로 확인한다
-        conn.outgoing = True; return
+        conn.outgoing, conn.relay = True, auth.outgoing_info("relay"); return
     if not ok_ip or not hmac.compare_digest(got, b"Bearer " + auth.token().encode()):
         log.warning("접속 거절 (kat IP=%s, %s=%r, 접속한 곳=%s)", ok_ip, IP_HEADER, (ip or "")[:60], peer)
         return conn.respond(401, "unauthorized\n")

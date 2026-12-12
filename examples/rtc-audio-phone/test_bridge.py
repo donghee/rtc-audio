@@ -3,13 +3,13 @@
 # dependencies = ["websockets>=15", "edge-tts"]
 # ///
 """브리지 모드 시험: 임시 가상 장치와 임시 설정으로 서버를 띄우고, 양방향 시험음과 장치 제거를 확인한다."""
-import asyncio, base64, json, math, os, subprocess, sys, tempfile, time
+import asyncio, base64, json, math, os, re, subprocess, sys, tempfile, time
 from array import array
 from pathlib import Path
 
 SPK, MIC = "rtc_phone_test_spk", "rtc_phone_test_mic"
 tmp = tempfile.TemporaryDirectory()
-os.environ.update(RTC_AUDIO_PHONE_DIR=tmp.name, RTC_AUDIO_PHONE_LOCAL_TEST="1", RTC_AUDIO_PHONE_MODE="bridge", RTC_AUDIO_PHONE_PORT="18792",
+os.environ.update(RTC_AUDIO_PHONE_DIR=tmp.name, RTC_AUDIO_PHONE_LOCAL_TEST="1", RTC_AUDIO_PHONE_MODE="bridge", RTC_AUDIO_PHONE_PORT="18792", RTC_AUDIO_PHONE_RECORD=tmp.name + "/rec",
                   RTC_AUDIO_PHONE_BRIDGE_SOURCE=SPK + ".monitor", RTC_AUDIO_PHONE_BRIDGE_SINK=MIC)
 HERE = Path(__file__).parent
 OWNER = "01000000000"
@@ -143,6 +143,17 @@ async def main():
             res["장치가 사라지면 끊는다"] = False
         t.cancel(); play.kill(); tone_p.kill()
         await asyncio.gather(t, return_exceptions=True)
+    import wave
+    await asyncio.sleep(0.5); recs = sorted(Path(tmp.name, "rec").glob("*.wav")); last = recs[-1] if recs else None
+    if last:
+        with wave.open(str(last)) as w: x = array("h", w.readframes(w.getnframes())); shape = (w.getnchannels(), w.getframerate())
+        mid = len(x) // 2 * 2; them, ours = x[0:mid:2], x[1:mid:2]; best = lambda p, f: max(power(p[i:i + 8000], f) for i in range(0, max(1, len(p) - 8000), 4000))
+        at = max(range(0, max(1, len(ours) - 8000), 2000), key=lambda i: power(ours[i:i + 8000], 1000))      # 안내 말이 아니라 시험음이 들린 1초
+        t, o = them[at:at + 8000], ours[at:at + 8000]; v = [round(power(*a)) for a in ((t, 500), (o, 1000), (t, 1000), (o, 500))]; print("  녹음 왼쪽500·오른쪽1000·왼쪽1000·오른쪽500", v, shape)
+        res["통화를 녹음한다 (왼쪽 상대, 오른쪽 우리)"] = shape == (2, 8000) and v[0] > 6000 and v[1] > 500 and v[2] < 100 and v[3] < 100
+        res["파일 이름에 시각, 건 번호, 받은 번호, 길이가 있다"] = re.fullmatch(r"\d{8}-\d{6}_" + OWNER + r"-to-(\d+|unknown)_\d+m\d\ds\.wav", last.name) is not None
+        res["녹음은 나만 읽을 수 있다"] = last.stat().st_mode & 0o77 == 0 
+    else: res["통화를 녹음한다"] = False
     for k, ok in res.items(): print("✓" if ok else "✗", k)
     return all(res.values())
 

@@ -1,0 +1,3 @@
+#!/bin/bash
+# auto-call-assistant <번호|끝 네 자리> "<물어볼 것>" [--name 받는 사람] [--from 부탁한 사람]
+exec uv run -q --script "$(dirname "$(readlink -f "$0")")/auto_call.py" "$@"

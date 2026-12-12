@@ -47,6 +47,13 @@ outgoing rate. The API key needs permission to make calls.
 The person who answers talks to this machine, not to whoever is at the browser, so only allowed numbers can be called.
 kat fetches what to do from `/stream?call=<one-time value>` when the call is answered, so the nginx setup below is enough.
 
+### Recordings
+
+Every call through the virtual devices is saved to `~/.local/share/rtc-audio-phone/recordings/` while it passes through the relay:
+`20260102-030405_01012345678-to-07012345678_3m20s.wav` (start, caller, called number, length). The other person is on the left channel, what they heard on
+the right, about 115 MB an hour. The files are readable only by you and are never deleted automatically. `RTC_AUDIO_PHONE_RECORD` sets another
+folder, `0` turns it off. Callers are not told that they are recorded: tell them if other people use the number.
+
 ## nginx
 
 kat connects from the internet (`34.64.147.48`) to `wss://` on port 443. An nginx server with a public name and a valid

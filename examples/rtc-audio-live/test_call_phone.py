@@ -2,7 +2,7 @@
 # requires-python = ">=3.11"
 # dependencies = ["google-genai>=1.50"]
 # ///
-"""전화 걸기 도구 시험. 실제로 걸지 않는다 (dial 을 가짜로 바꾼다).  test_call_phone.py [gemini]: 진짜 Gemini 가 먼저 묻는지도 본다"""
+"""전화 걸기 도구 시험. 실제로 걸지 않는다 (dial 을 가짜로 바꾼다).  test_call_phone.py [model]: 진짜 라이브 모델이 먼저 묻는지도 본다"""
 import asyncio, os, sys, time
 os.environ.setdefault("RTC_AUDIO_LIVE_TARGET", "x"); sys.dont_write_bytecode = True
 import live
@@ -27,7 +27,7 @@ async def rules():
     p = phone(); await p.call("4444", False, T()); await p.call("4444", True, T() + 9); res["끝자리가 겹치면 안 건다"] = not dialed
     return res
 
-async def gemini():
+async def model():
     L, log = live.Live(), []
     L.phone = phone()
     async def step(s, text, sec=9):
@@ -46,12 +46,12 @@ async def gemini():
         await step(s, "응, 걸어 줘.", 12); c = list(dialed)
         for t in ts: t.cancel()
     print("\n".join("  " + l for l in log))
-    return {"Gemini: 묻기 전에는 안 건다": a == 0, "Gemini: 그러라고 하면 그 번호로 건다": c == ["01011112222"]}
+    return {"라이브 모델: 묻기 전에는 안 건다": a == 0, "라이브 모델: 그러라고 하면 그 번호로 건다": c == ["01011112222"]}
 
 async def main():
     live.logging.disable(live.logging.CRITICAL)
     res = await rules()
-    if sys.argv[1:] == ["gemini"]: res |= await gemini()
+    if sys.argv[1:] == ["model"]: res |= await model()
     for k, ok in res.items(): print("✓" if ok else "✗", k)
     return all(res.values())
 sys.exit(not asyncio.run(main()))

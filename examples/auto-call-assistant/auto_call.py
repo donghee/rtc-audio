@@ -4,7 +4,7 @@
 # ///
 """auto-call-assistant: 등록된 번호로 전화를 걸어 부탁받은 것을 묻고, 녹음·대화·요약을 남긴다. 사용법은 README.md.
 
-  kat 전화 ↔ phone_server.py(넘겨주기) ↔ 이 프로그램 ↔ Gemini Live
+  kat 전화 ↔ phone_server.py(넘겨주기) ↔ 이 프로그램 ↔ 라이브 모델
 
 가상 장치와 Claude 를 거치지 않고 도구도 "끊기" 하나뿐이라, 받은 사람은 이 컴퓨터에 아무것도 시킬 수 없다.
 """
@@ -27,7 +27,7 @@ OUT = Path(os.environ.get("AUTO_CALL_DIR", Path.home() / ".local/share/auto-call
 RING, MAX_SEC, SILENT_SEC = 30, 300, 15       # 울리는 시간, 통화 한도, 둘 다 조용하면 끊는 시간
 logging.getLogger("google_genai").setLevel(logging.ERROR)
 
-# ── 소리: 전화는 μ-law 8kHz, Gemini 는 16kHz 를 듣고 24kHz 로 말한다 ──
+# ── 소리: 전화는 μ-law 8kHz, 라이브 모델은 16kHz 를 듣고 24kHz 로 말한다 ──
 def _dec(b):
     b = ~b & 0xFF; v = (((b & 15) << 3) + 132 << (b >> 4 & 7)) - 132
     return -v if b & 128 else v
@@ -70,7 +70,7 @@ class Talk:
         u = enc(pcm8)
         for i in range(0, len(u), 1600): await self.ws.send(json.dumps({"event": "media", "media": {"payload": base64.b64encode(u[i:i + 1600]).decode()}}))
 
-    async def phone_to_gemini(self, s):
+    async def phone_to_model(self, s):
         up, buf = soxr.ResampleStream(8000, 16000, 1, dtype="int16", quality="MQ"), b""
         async for raw in self.ws:
             m = json.loads(raw)
@@ -82,7 +82,7 @@ class Talk:
                 y = up.resample_chunk(np.frombuffer(buf, np.int16)); buf = b""
                 if len(y): await s.send_realtime_input(audio=types.Blob(data=y.tobytes(), mime_type="audio/pcm;rate=16000"))
 
-    async def gemini_to_phone(self, s):
+    async def model_to_phone(self, s):
         down = soxr.ResampleStream(24000, 8000, 1, dtype="int16", quality="MQ")
         while True:
             async for m in s.receive():
@@ -129,7 +129,7 @@ class Talk:
         try:
             async with self.client.aio.live.connect(model=MODEL, config=self.config()) as s:
                 await s.send_realtime_input(text="(상대가 전화를 받았다. 인사하고 시작해라)")
-                ts = [asyncio.create_task(c) for c in (self.phone_to_gemini(s), self.gemini_to_phone(s), self.watch(), self.over.wait())]
+                ts = [asyncio.create_task(c) for c in (self.phone_to_model(s), self.model_to_phone(s), self.watch(), self.over.wait())]
                 done, _ = await asyncio.wait(ts, return_when=asyncio.FIRST_COMPLETED)
                 for t in ts: t.cancel()
                 await asyncio.gather(*ts, return_exceptions=True)

@@ -37,7 +37,7 @@ SILENT, TURN_END = 60, 0.8      # 이보다 작은 소리는 빈 소리, 말이 
 
 
 def schema(s):
-    """Gemini 도구의 parameters → JSON Schema (type 이 소문자)"""
+    """google-genai 도구의 parameters → JSON Schema (type 이 소문자)"""
     d = s.model_dump(exclude_none=True, mode="json") if hasattr(s, "model_dump") else s
     if isinstance(d, dict): return {k: v.lower() if k == "type" and isinstance(v, str) else schema(v) for k, v in d.items()}
     return [schema(x) for x in d] if isinstance(d, list) else d

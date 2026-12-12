@@ -12,7 +12,7 @@ def find(env):
 
 
 def live_on():
-    """rtc-audio-live 가 켜져 있는가. 그때는 Gemini 가 듣고 있으니 Claude 의 녹음을 켜지 않는다 (같은 말이 두 번 들어간다)."""
+    """rtc-audio-live 가 켜져 있는가. 그때는 라이브 모델이 듣고 있으니 Claude 의 녹음을 켜지 않는다 (같은 말이 두 번 들어간다)."""
     try: os.kill(int((Path(__file__).parent / "examples/rtc-audio-live/live.pid").read_text()), 0); return True
     except (OSError, ValueError): return False
 

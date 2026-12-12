@@ -9,7 +9,7 @@
 #   rtc-audio phone     070 전화 서비스와 /phone 페이지를 켠다
 #   rtc-audio phone call 전화번호   070 번호로 전화를 건다 (허용한 번호로만, 통화료가 나온다)
 #                       둘 다 / 는 원래 페이지, /term 과 /phone 이 함께 열린다. 끄기: rtc-audio term|phone stop
-#   rtc-audio live      Gemini Live 가 대화하고 일은 이 tmux 창의 Claude 에게 맡긴다 (실험). 전화도 함께 켠다. 끄기: rtc-audio live stop
+#   rtc-audio live      라이브 모델이 대화하고 일은 이 tmux 창의 Claude 에게 맡긴다 (실험). 전화도 함께 켠다. 끄기: rtc-audio live stop
 #   rtc-audio test      시험음 2초를 RTC-Speaker 로 재생
 #   rtc-audio cert      https(마이크)용 인증서를 만든다: 이 컴퓨터 이름·IP 로만 쓸 수 있게 제한한 CA + 서버 인증서.
 #                       CA 키는 만든 직후 지운다. certs/ca.crt 를 휴대폰에 설치하고 신뢰로 켠다

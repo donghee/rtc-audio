@@ -2,7 +2,7 @@
 # requires-python = ">=3.11"
 # dependencies = ["google-genai>=1.50", "websockets>=15", "soxr", "numpy", "edge-tts"]
 # ///
-"""전화를 걸지 않는 시험: kat 과 받는 사람을 흉내 내 진짜 Gemini 와 통화하고, 녹음과 보고서를 본다.  test_auto_call.py [결과를 남길 폴더]"""
+"""전화를 걸지 않는 시험: kat 과 받는 사람을 흉내 내 진짜 라이브 모델과 통화하고, 녹음과 보고서를 본다.  test_auto_call.py [결과를 남길 폴더]"""
 import asyncio, base64, json, os, subprocess, sys, tempfile, time, urllib.request
 from pathlib import Path
 tmp = tempfile.TemporaryDirectory(); PORT = "18892"

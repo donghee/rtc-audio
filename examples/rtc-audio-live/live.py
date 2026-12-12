@@ -2,13 +2,13 @@
 # requires-python = ">=3.11"
 # dependencies = ["google-genai>=1.50", "websockets>=15"]
 # ///
-"""rtc-audio-live: 앞에서는 Gemini Live 가 끊김 없이 대화하고, 일은 tmux 창의 Claude Code 에게 맡긴다.
+"""rtc-audio-live: 앞에서는 라이브 모델이 끊김 없이 대화하고, 일은 tmux 창의 Claude Code 에게 맡긴다.
 
-  RTC-Mic (브라우저나 전화로 하는 말) → Gemini Live → RTC-Speaker (브라우저나 전화로 들리는 말)
+  RTC-Mic (브라우저나 전화로 하는 말) → 라이브 모델 → RTC-Speaker (브라우저나 전화로 들리는 말)
                                            ↕ 도구: ask_claude, ask_quick, read_terminal, press_key, call_phone
                                       tmux 창 (Claude Code)
 
-누가 마이크를 이었을 때만 Gemini 에 접속한다. 사용법은 README.md.
+누가 마이크를 이었을 때만 라이브 모델에 접속한다. 사용법은 README.md.
 """
 import asyncio, json, logging, os, re, signal, sys, time
 from array import array
@@ -35,14 +35,14 @@ CALL_GAP, CALLS_PER_HOUR = 60, 5              # 전화를 다시 걸 수 있는 
 KEYS = ["Enter", "Escape", "Up", "Down", "Left", "Right", "Tab", "Space", *"123456789"]
 log = logging.getLogger("live")
 
-PROMPT = Path(E("PROMPT", "") or Path(__file__).resolve().parent / "prompt.md")      # Gemini 에게 주는 말. 새 대화마다 다시 읽는다
+PROMPT = Path(E("PROMPT", "") or Path(__file__).resolve().parent / "prompt.md")      # 라이브 모델에게 주는 말. 새 대화마다 다시 읽는다
 
 TOOLS = [{"function_declarations": [
     {"name": "ask_claude", "behavior": "NON_BLOCKING",
-     "description": "tmux 터미널의 Claude 에게 일이나 질문을 맡긴다. 끝나면 결과가 온다. 몇 초에서 몇 분 걸린다.",
+     "description": "tmux 터미널의 Claude 에게 맡긴다. 이 컴퓨터를 만져야 하거나(파일, 코드, 실행, 설정, 메일, 일정, 브라우저, 영상과 소리) 앞 대화를 알아야 하는 일만. 나머지는 ask_quick. 앞일이 안 끝났으면 기다릴 수 있다.",
      "parameters": {"type": "OBJECT", "properties": {"task": {"type": "STRING", "description": "맡길 일. 한국어로, 그것만 읽고도 알 수 있게"}}, "required": ["task"]}},
     {"name": "ask_quick", "behavior": "NON_BLOCKING",
-     "description": "가벼운 조사를 다른 Claude 에게 맡긴다. 앞일이 안 끝났어도 바로 시작하고, 여러 개를 한꺼번에 맡길 수 있다. 웹 검색, 뉴스, 사실 확인, 설명처럼 찾아보고 답하면 끝나는 일만. 지금 날씨나 환율처럼 이 순간의 값은 잘 못 찾으니 ask_claude 로 맡긴다. 지금까지의 대화를 모르고, 파일을 고치거나 명령을 실행하지 못한다.",
+     "description": "일을 맡기는 기본 도구. 새 Claude 가 바로 시작하고, 여러 개를 한꺼번에 맡길 수 있다. 검색, 뉴스, 사실 확인, 비교, 설명, 글쓰기, 설계와 조언. 이 컴퓨터를 만지지 못하고 앞 대화를 모른다. 못 하는 일이면 저절로 ask_claude 로 넘어간다.",
      "parameters": {"type": "OBJECT", "properties": {"task": {"type": "STRING", "description": "맡길 일. 한국어로, 앞 대화를 몰라도 그것만 읽고 알 수 있게"}}, "required": ["task"]}},
     {"name": "read_terminal", "behavior": "NON_BLOCKING", "description": "tmux 터미널에 지금 보이는 화면을 읽는다.",
      "parameters": {"type": "OBJECT", "properties": {}}},
@@ -160,8 +160,8 @@ async def dial(number):
     return p.returncode == 0, out.decode(errors="replace").strip().splitlines()[-1:] or [""]
 
 class Phone:
-    """Gemini 가 잘못 알아듣거나 속아도 전화가 함부로 걸리지 않게, 지킬 것을 여기 코드로 막는다:
-    등록된 번호만, 묻고 나서 사용자가 말한 뒤에만, 간격과 횟수를 두고. 전체 번호는 Gemini 에게 주지 않는다."""
+    """라이브 모델이 잘못 알아듣거나 속아도 전화가 함부로 걸리지 않게, 지킬 것을 여기 코드로 막는다:
+    등록된 번호만, 묻고 나서 사용자가 말한 뒤에만, 간격과 횟수를 두고. 전체 번호는 라이브 모델에게 주지 않는다."""
     def __init__(self): self.asked, self.made, self.busy = {}, [], False      # {끝 네 자리: 물은 때}, 건 때들
 
     def numbers(self):
@@ -199,7 +199,7 @@ class Phone:
 NO_MOVE = ["--property=node.dont-reconnect=true", "--property=node.dont-fallback=true", "--client-name=rtc-audio-live"]
 
 class Player:
-    """Gemini 의 말(24kHz)을 실제 속도로 튼다. 끼어들면 아직 안 튼 것을 버린다."""
+    """라이브 모델의 말(24kHz)을 실제 속도로 튼다. 끼어들면 아직 안 튼 것을 버린다."""
     STEP = 24000 * 2 // 50      # 20ms
     def __init__(self): self.buf = bytearray()
     def clear(self): self.buf.clear()
@@ -224,7 +224,7 @@ async def someone():
 class Live:
     def __init__(self):
         self.client = live_model.client(Path(__file__).resolve().parent, MODEL)
-        self.claude, self.quick_claude, self.player, self.phone = Claude(), parallel.Parallel(QUICK_STYLE, pane=TARGET), Player(), Phone()
+        self.claude, self.quick_claude, self.player, self.phone = Claude(), parallel.Parallel(QUICK_STYLE), Player(), Phone()
         self.ended = 0.0
         self.session, self.ready, self.handle, self.jobs, self.said = None, asyncio.Event(), None, set(), {"나": "", "피클": ""}
         self.prompt = PROMPT.read_text()      # 파일이 없으면 켤 때 바로 안다
@@ -284,7 +284,7 @@ class Live:
             log.warning("결과를 말로 전하지 못한 것 같다: %s", fc.name)
 
     async def quiet(self):
-        """둘 다 말하지 않을 때까지 (최대 20초). 사용자가 말하는 도중에 결과를 보내면 Gemini 가 잊어버린다."""
+        """둘 다 말하지 않을 때까지 (최대 20초). 사용자가 말하는 도중에 결과를 보내면 라이브 모델이 잊어버린다."""
         for _ in range(200):
             if not self.player.buf and time.monotonic() - max(self.loud, self.wrote) > 1.5: return
             await asyncio.sleep(0.1)

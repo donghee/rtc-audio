@@ -3,7 +3,7 @@
 # dependencies = ["aiortc>=1.17", "aiohttp>=3.9", "fonttools>=4.40", "brotli"]
 # ///
 """한 서버에서 주소로 화면을 고른다:  / = WebRTC(rtc-audio),  /term = 터미널(rtc-audio-term),  /phone = 070 전화(rtc-audio-phone),
-/live = /term 과 같은 화면인데 Gemini 와 바로 대화한다(rtc-audio-live 가 켜져 있을 때)
+/live = /term 과 같은 화면인데 라이브 모델과 바로 대화한다(rtc-audio-live 가 켜져 있을 때)
 
 rtc-audio term, rtc-audio phone, rtc-audio live 가 이 서버를 띄운다. 로그인은 없다: 이 주소에 닿는 사람은 누구나 터미널을 쓸 수 있다.
 """
@@ -33,7 +33,7 @@ LIVE_CSS = """#n span{display:block}#lw,#lq{font-size:.82rem;color:#999}#lw{marg
 """
 LIVE_JS = """<script>(()=>{      // 앞 스크립트의 이름과 겹치지 않게 묶는다
 const h=document.getElementById('lh'),p=document.getElementById('lp'),on=h.innerHTML;
-async function live(){let t='Server not reachable',d={};      // Gemini 가 꺼져 있으면 말해도 아무도 듣지 않으므로 알려 준다
+async function live(){let t='Server not reachable',d={};      // 라이브 모델이 꺼져 있으면 말해도 아무도 듣지 않으므로 알려 준다
   try{const r=await fetch('/live/status',{cache:'no-store'});if(r.ok){d=await r.json();t=d.on?on:'<b>Live is off.</b> Run rtc-audio live on the computer.'}}catch(e){}
   p.hidden=!(d.number&&d.ready);p.className=d.busy?'busy':'';p.textContent=d.busy?'On a call':'☎ '+d.display;      // 누르면 바로 전화 앱이 걸 준비를 한다
   if(d.busy)p.removeAttribute('href');else p.href='tel:'+d.number;

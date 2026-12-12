@@ -2,7 +2,7 @@
 # requires-python = ">=3.11"
 # dependencies = ["google-genai>=1.50", "edge-tts"]
 # ///
-"""실제 Gemini 와 Claude 로 하는 시험: 임시 가상 장치에서 한국어 음성으로 말을 걸고, 답이 나오기까지의 시간을 잰다.
+"""실제 라이브 모델과 Claude 로 하는 시험: 임시 가상 장치에서 한국어 음성으로 말을 걸고, 답이 나오기까지의 시간을 잰다.
   test_live.py <Claude 가 도는 tmux 창> [녹음을 남길 wav]"""
 import asyncio, os, re, subprocess, sys, time, wave
 from array import array

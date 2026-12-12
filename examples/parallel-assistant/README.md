@@ -15,7 +15,6 @@ only by you. It exits 1 if any task was not done.
 Haiku sees every task first. Searches, facts, summaries and short explanations it answers itself; design, root causes and judgment across many sources it
 passes on to Opus in a new session, which costs about 5 s extra. Change the models with `PARALLEL_MODEL` (`haiku`) and `PARALLEL_COMPLEX_MODEL` (`opus`).
 
-- With the `agent-panes` skill installed, each one also opens in a floating tmux pane while it works. `/agent-panes off` turns that off, `/agent-panes on` on again.
 - What a model wrote is read by code (`parse`): a missing or decorated marker doesn't lose the answer, the spoken version is stripped of addresses and lists and cut to
   three sentences, and a task without an answer is tried once more with the bigger model. `python3 test_parallel.py` checks this without a model.
 - They can only read the folder given with `--dir` (nothing without it) and search the web: no commands, no edits, no MCP servers, not `.env` files.

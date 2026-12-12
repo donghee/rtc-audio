@@ -151,7 +151,7 @@ if __name__ == "__main__":
     try:
         for s in (SPK, MIC): mods[s] = load(s)
         subprocess.run([sys.executable, "auth.py", "setup"], cwd=HERE, check=True, stdout=subprocess.DEVNULL)
-        (Path(tmp.name) / "owner").write_text(OWNER)
+        (Path(tmp.name) / "registered_phone_numbers").write_text(OWNER)
         srv = subprocess.Popen([sys.executable, "phone_server.py"], cwd=HERE)
         time.sleep(2)
         ok = asyncio.run(main())

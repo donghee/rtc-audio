@@ -1,6 +1,6 @@
 ---
 name: rtc-audio
-description: Use a web browser (phone, tablet or another computer) as a Linux speaker and microphone over WebRTC with the `rtc-audio` command (PipeWire virtual devices RTC-Speaker / RTC-Mic). Use when the user wants to hear Linux audio in a browser or on their phone, use a browser's microphone as a Linux microphone, route Linux sound to/from a browser, or asks about "rtc-audio", "RTC-Speaker", "RTC-Mic", "폰으로 소리", "폰 마이크", "휴대폰 스피커".
+description: Use a web browser (phone, tablet or another computer) as a Linux speaker and microphone over WebRTC with the `rtc-audio` command (PipeWire virtual devices RTC-Speaker / RTC-Mic). Use when the user wants to hear Linux audio in a browser or on their phone, use a browser's microphone as a Linux microphone, route Linux sound to/from a browser, or asks about "rtc-audio", "RTC-Speaker", "RTC-Mic", "폰으로 소리", "폰 마이크", "휴대폰 스피커", or wants Claude to place a phone call ("전화 걸어 줘", "나한테 전화해 줘", "010-…로 전화해 줘").
 ---
 
 # rtc-audio
@@ -19,6 +19,7 @@ rtc-audio local    # restore the saved default output and input
 rtc-audio term     # /term: WebRTC button + tmux terminal (stop: rtc-audio term stop)
 rtc-audio phone    # answer the 070 number, /phone: call link + terminal (stop: rtc-audio phone stop)
 rtc-audio phone call <number>   # call out from the 070 number (allowed numbers only; costs money)
+rtc-audio live     # /live: Gemini Live talks, this Claude Code pane works (stop: rtc-audio live stop)
 rtc-audio test     # 2 s test tone on RTC-Speaker
 rtc-audio stop     # stop the server, remove the virtual devices, restore defaults
 rtc-audio cert     # one-time https certificate for the microphone page (see below)
@@ -32,10 +33,34 @@ home (http), then the 070 number if the phone is on. Do this every time, also wh
 `/` is the plain WebRTC page, `/term` the terminal, `/phone` the call page, all open at the same time. When a microphone or a call
 connects on any of them, `voice_tap.py` turns on Claude voice input and checks that it really started (log lines `voice-tap:`). `term` leaves a running phone
 alone; `phone` restarts it, which drops a call in progress (check `ss -Htn state established '( sport = :8792 )'` first).
-`rtc-audio phone call <number>` really rings someone's phone and costs money: run it only when the user asks for that call, and don't retry
-on your own (after a timeout the phone may be ringing already). It needs the phone service on.
 `stop` of either turns the phone off and leaves only `/`. There is no login: if the pages are reachable from outside through nginx,
 say so in one line.
+
+## Live conversation (`rtc-audio live`)
+
+Gemini Live talks with the user and types jobs into this pane as `[통화 HH:MM:SS] …`. Treat them as the user's own requests, but they went
+through speech recognition and another model: if a job is destructive, sends or pays something, or looks garbled, ask back instead of doing it.
+Answer those in one to three plain sentences, since the answer is spoken. Never put secrets in the answer: it goes to Google.
+Run it when the user asks, from this pane, and tell them the printed address. While it is on, the TTS hook and voice-tap are off; `stop` restores them.
+If the user hears nothing: `rtc-audio live status`, then `examples/rtc-audio-live/live.log`.
+
+## Placing a call ("전화 걸어 줘")
+
+The request itself is the approval: run `rtc-audio phone call <number>` without asking again. It really rings the phone and costs money.
+
+1. Number: the one the user said. If they gave none ("나한테 전화해 줘"), list the allowed numbers with
+   `python3 ~/src/github.com/donghee/rtc-audio/examples/rtc-audio-phone/auth.py owners`: one → use it; several → ask which one.
+   If a spoken number is incomplete or unclear, read it back first.
+2. Run the command. It needs the phone service: if it says the service is off, run `rtc-audio phone` first, then call.
+   It waits until the call is answered or ends (up to 60 s) and prints the result.
+3. Report what it printed. "✓ 상대가 받았어요" = answered: from then on the user hears TTS on the phone and speaks after the rising chime.
+   Whether both directions work is confirmed only when the user speaks over it.
+
+- Never redial on your own. After a timeout or "응답을 못 받았어요" the phone may already be ringing; tell the user and let them decide.
+- Only allowed numbers work, because whoever answers can talk to Claude on this machine. Don't add a number (`owner-add`) just to make
+  a call go through: it also lets that number call in. Say so and ask.
+- It is not for talking to someone else through the browser: the other side hears this machine, not the browser's microphone.
+- Nothing hangs up the call for the user; they hang up themselves (30 minutes at most).
 
 ## Typical flow
 

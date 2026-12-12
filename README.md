@@ -1,11 +1,23 @@
 # rtc-audio
 
-Use a web browser as a **speaker and microphone for Linux** over WebRTC.
-No app to install: open a page in Safari/Chrome on the same network and tap once.
+**An experiment in using audio as the interface to [Claude Code](https://claude.com/claude-code).**
+Claude Code runs in a tmux pane on a Linux machine; you talk to it and hear its answers from somewhere else: a browser on your phone,
+an ordinary phone call, or a live voice model that talks with you while Claude works.
+
+All of these share one base, `rtc-audio` itself: it turns a web browser into a **speaker and microphone for Linux** over WebRTC.
+No app to install: open a page in Safari/Chrome on the same network and tap once. It works without Claude Code too, for any Linux program.
 
 - Linux sees an output device **RTC-Speaker** and an input device **RTC-Mic** (PipeWire / PulseAudio virtual devices).
 - Audio sent to RTC-Speaker plays in the browser; the browser's microphone comes out of RTC-Mic.
 - Low latency on a local network (WebRTC/Opus), one tap to connect both directions.
+
+## Examples
+
+Each one tries a different way of talking to Claude Code:
+
+- [`rtc-audio-term`](examples/rtc-audio-term): puts the tmux terminal under the audio button, so one browser page is enough to talk to Claude Code and watch it work.
+- [`rtc-audio-phone`](examples/rtc-audio-phone): replaces the browser's audio with an ordinary phone call through a Korean 070 number, in both directions.
+- [`rtc-audio-live`](examples/rtc-audio-live): puts Gemini Live in front for a natural conversation you can interrupt, and hands the real work to Claude Code in tmux.
 
 ## Requirements
 
@@ -20,6 +32,8 @@ No app to install: open a page in Safari/Chrome on the same network and tap once
 ./rtc-audio local    # switch defaults back to the original devices
 ./rtc-audio term     # /term: the page with a tmux terminal; / stays the plain page (stop: ./rtc-audio term stop)
 ./rtc-audio phone    # answer a 070 number and serve /phone (stop: ./rtc-audio phone stop)
+./rtc-audio phone call <number>   # call an allowed number from the 070 number
+./rtc-audio live     # /live: talk with Gemini Live, Claude Code does the work (stop: ./rtc-audio live stop)
 ./rtc-audio test     # play a 2 s test tone on RTC-Speaker
 ./rtc-audio status
 ./rtc-audio stop     # stop the server and remove the virtual devices
@@ -74,12 +88,9 @@ Then on the browser's device (iPhone example):
 `server.py` can be imported: `make_app(page)` returns the aiohttp app with the audio routes, `run(app)` serves it on the http/https ports.
 `RTC_AUDIO_SERVER=<file> rtc-audio start` runs that file instead of `server.py`.
 
-Example: [`examples/rtc-audio-term`](examples/rtc-audio-term) adds a read-only tmux terminal to the page.
+The pages in [`examples`](#examples) are built this way.
 
-Example: [`examples/rtc-audio-phone`](examples/rtc-audio-phone) uses a phone call to an 070 number instead of the browser's
-microphone and speaker; the page has a call link and the same terminal.
-
-`rtc-audio term` and `rtc-audio phone` serve `/`, `/term` and `/phone` from one server without a login: anyone who can reach the port can
+`rtc-audio term` and `rtc-audio phone` serve `/`, `/term`, `/phone` and `/live` from one server without a login: anyone who can reach the port can
 type into the terminal. Put a password in front of it before you expose it through a reverse proxy.
 
 ## Notes

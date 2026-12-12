@@ -11,12 +11,19 @@ def find(env):
     return "" if exe == "0" else exe
 
 
+def live_on():
+    """rtc-audio-live 가 켜져 있는가. 그때는 Gemini 가 듣고 있으니 Claude 의 녹음을 켜지 않는다 (같은 말이 두 번 들어간다)."""
+    try: os.kill(int((Path(__file__).parent / "examples/rtc-audio-live/live.pid").read_text()), 0); return True
+    except (OSError, ValueError): return False
+
+
 async def voice_tap(exe, target, log=logging.getLogger("voice-tap"), alive=lambda: True, tries=15, gap=2):
     """녹음을 켜고, 정말 켜졌는지 확인한다. 안 켜졌으면 다시 누른다 (최대 3번). alive 가 거짓이 되면(연결이 끊기면) 그만둔다.
     이미 녹음 중이면 누르는 순간 보내지므로 누르지 않고, 말해도 된다는 소리만 낸다.
     입력칸에 친 글이 있으면 누르지 않고 비워질 때까지 기다린다 (누르면 그 글이 보내진다)."""
     if not exe or not target:
         return
+    if live_on(): log.info("voice-tap: rtc-audio-live 가 켜져 있어 녹음을 켜지 않음"); return
     async def run(*args):
         p = await asyncio.create_subprocess_exec(exe, *args, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT)
         out, _ = await p.communicate()

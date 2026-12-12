@@ -9,6 +9,7 @@
 #   rtc-audio phone     070 전화 서비스와 /phone 페이지를 켠다
 #   rtc-audio phone call 전화번호   070 번호로 전화를 건다 (허용한 번호로만, 통화료가 나온다)
 #                       둘 다 / 는 원래 페이지, /term 과 /phone 이 함께 열린다. 끄기: rtc-audio term|phone stop
+#   rtc-audio live      Gemini Live 가 대화하고 일은 이 tmux 창의 Claude 에게 맡긴다 (실험). 전화도 함께 켠다. 끄기: rtc-audio live stop
 #   rtc-audio test      시험음 2초를 RTC-Speaker 로 재생
 #   rtc-audio cert      https(마이크)용 인증서를 만든다: 이 컴퓨터 이름·IP 로만 쓸 수 있게 제한한 CA + 서버 인증서.
 #                       CA 키는 만든 직후 지운다. certs/ca.crt 를 휴대폰에 설치하고 신뢰로 켠다
@@ -25,6 +26,10 @@ mic_up(){ pactl list sinks short | awk '{print $2}' | grep -qx rtc_mic_sink || p
     sink_properties=device.description=RTC-Mic-Sink rate=48000 channels=1 >/dev/null
   pactl list sources short | awk '{print $2}' | grep -qx rtc_mic || pactl load-module module-remap-source \
     source_name=rtc_mic master=rtc_mic_sink.monitor source_properties=device.description=RTC-Mic >/dev/null; }
+addresses(){   # 접속할 주소. 한 줄에 "경로 이름"
+  local p name H; H=$(python3 "$D/examples/rtc-audio-phone/auth.py" show-url 2>/dev/null | sed -nE 's#^wss://([^/]+)/.*#\1#p'); echo "접속 주소:"
+  while read -r p name; do echo "  $name  ${H:+https://$H$p  }http://$(ip_addr):$PORT$p"; done <<< "$1"; }
+phone_number(){ local n; n=$(curl -fs -m 3 "http://127.0.0.1:$PORT/phone/status" | sed -nE 's/.*"display": "([^"]+)", "ready": true.*/\1/p'); [ -n "$n" ] && echo "  전화번호  $n"; return 0; }
 running(){ [ -f "$PIDF" ] && kill -0 "$(cat "$PIDF")" 2>/dev/null; }
 # 기본 장치 바꾸기: WirePlumber 가 조금 늦게 반영해서, 바뀔 때까지(최대 2초) 기다린다. 그래야 바로 다음 확인이 맞다
 set_default(){ local kind=$1 name=$2 i; pactl "set-default-$kind" "$name" || return 1
@@ -79,10 +84,17 @@ case "$1" in
     "$D/examples/rtc-audio-$M/rtc-audio-$M" "$@" || exit 1
     case "$1" in start|status) ;; *) exit 0 ;; esac
     curl -fs -m 3 -o /dev/null "http://127.0.0.1:$PORT/term" || exit 0   # 화면이 꺼져 있으면 주소를 알리지 않는다
-    H=$(python3 "$X/auth.py" show-url 2>/dev/null | sed -nE 's#^wss://([^/]+)/.*#\1#p')
-    echo "접속 주소:"
-    while read -r p name; do echo "  $name  ${H:+https://$H$p  }http://$(ip_addr):$PORT$p"; done <<< $'/term 터미널\n/phone 전화  \n/ 기본  '
-    N=$(curl -fs -m 3 "http://127.0.0.1:$PORT/phone/status" | sed -nE 's/.*"display": "([^"]+)", "ready": true.*/\1/p'); [ -n "$N" ] && echo "  전화번호  $N" ;;
+    addresses $'/term 터미널\n/phone 전화  \n/live 라이브\n/ 기본  '
+    phone_number ;;
+  live)   # 뒤에 stop·status·log 나 start [tmux 대상]. 없으면 start
+    shift; [ $# = 0 ] && set -- start
+    X=$D/examples/rtc-audio-phone
+    if [ "$1" = start ]; then      # 전화도 함께 켠다. 이미 켜져 있으면 그대로 두고(통화가 끊기지 않게), 전화 설정을 안 했으면 화면만 켠다
+      if python3 "$X/auth.py" ready 2>/dev/null; then "$X/rtc-audio-phone" status | grep -q '전화: 받는 중' || "$0" phone start ${2:+"$2"} >/dev/null || echo "전화는 못 켰어요: $X/phone.log"; fi
+      curl -fs -m 3 -o /dev/null "http://127.0.0.1:$PORT/live/status" || "$0" term start ${2:+"$2"} >/dev/null || exit 1
+    fi
+    "$D/examples/rtc-audio-live/rtc-audio-live" "$@" || exit 1
+    case "$1" in start|status) addresses $'/live 라이브'; phone_number ;; esac ;;
   test)
     ffmpeg -loglevel error -f lavfi -i "sine=frequency=660:duration=2" -ac 2 -ar 48000 -f wav - | paplay -d rtc_speaker ;;
   status|*)

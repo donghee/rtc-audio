@@ -17,9 +17,12 @@ def norm(n):
     n = re.sub(r"\D", "", n)
     return "0" + n[2:] if n.startswith("82") else n
 
+NUMBERS = DIR / "registered_phone_numbers"      # 등록된 번호. 한 줄에 하나씩
+if (DIR / "owner").exists() and not NUMBERS.exists(): (DIR / "owner").rename(NUMBERS)      # 예전 이름
+
 def owners():
-    """전화를 걸 수 있는 번호들. owner 파일에 한 줄에 하나씩."""
-    f = DIR / "owner"
+    """등록된 번호들: 우리에게 걸 수 있고, 우리가 걸 수 있다."""
+    f = NUMBERS
     return [o for l in (f.read_text().splitlines() if f.exists() else []) if len(o := norm(l)) >= 9]
 
 def any_caller():
@@ -56,21 +59,21 @@ def setup():
 def ask_owner():
     n = norm(input("전화를 걸 본인 휴대전화 번호: "))
     if not re.fullmatch(r"01\d{8,9}", n): sys.exit("휴대전화 번호 모양이 아니다")
-    write(DIR / "owner", n)
+    write(NUMBERS, n)
 
 def add_owner(n):
     """걸 수 있는 번호를 하나 더한다. 집 전화·070 도 된다. 이 번호도 본인 번호와 권한이 같다."""
     n = norm(n)
     if not re.fullmatch(r"0\d{8,10}", n): sys.exit("전화번호 모양이 아니다 (지역번호까지)")
     if n == kat()["number"]: sys.exit("받을 070 번호는 넣을 수 없다")
-    if n not in owners(): write(DIR / "owner", "\n".join([*owners(), n]) + "\n")
+    if n not in owners(): write(NUMBERS, "\n".join([*owners(), n]) + "\n")
     print("걸 수 있는 번호 %d개" % len(owners()))
 
 def del_owner(n):
     n, own = norm(n), owners()
     if n not in own: sys.exit("목록에 없는 번호다")
     if len(own) == 1: sys.exit("마지막 번호는 지울 수 없다. 바꾸려면: auth.py owner")
-    write(DIR / "owner", "\n".join(o for o in own if o != n) + "\n")
+    write(NUMBERS, "\n".join(o for o in own if o != n) + "\n")
     print("걸 수 있는 번호 %d개" % len(owners()))
 
 def dotenv():
@@ -124,7 +127,7 @@ def ask_url():
 
 if __name__ == "__main__":
     cmd = sys.argv[1] if len(sys.argv) > 1 else ""
-    need = ((bool(url()), ask_url), ((DIR / "owner").exists(), ask_owner), (all(kat().values()), ask_kat))
+    need = ((bool(url()), ask_url), (NUMBERS.exists(), ask_owner), (all(kat().values()), ask_kat))
     if cmd == "ready":      # 묻지 않고, 다 갖춰졌는지만 알려 준다
         sys.exit(0 if (DIR / "stream_token").exists() and all(ok for ok, _ in need) else 1)
     if cmd == "check-kat": print(p := kat_problem()); sys.exit(1 if p else 0)

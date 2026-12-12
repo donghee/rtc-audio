@@ -144,25 +144,48 @@ function meter(stream){
 }
 function unmeter(){cancelAnimationFrame(raf);raf=0;ac&&ac.close();ac=null;g.setTransform(1,0,0,1,0,0);g.clearRect(0,0,m.width,m.height);}
 function set(state,text){t.className=state;e.textContent=state==='on'?(mic?'🎙':'🎧'):'🎧';s.textContent=text;}
-function stop(){unmeter();pc&&pc.close();pc=null;mic&&mic.getTracks().forEach(x=>x.stop());mic=null;a.pause();set('','Tap to connect');}
-async function start(){
-  const ms=new MediaStream();a.srcObject=ms;a.play().catch(()=>{});   // 누른 순간에 재생을 열어 둔다(iOS)
-  set('wait','Connecting…');
-  if(canMic){try{mic=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true}});}catch(err){mic=null;}}
+// 끊기면 저절로 다시 잇는다. want: 사용자가 켠 채로 두었는가(다시 눌러 끄기 전까지). 마이크와 재생은 켜 둔 채 연결만 새로 만든다:
+// 새로 열면 iOS 가 다시 누르라고 한다
+let want=false,tries=0,timer=0,ms=null,turn=0;      // turn: 지금 하는 시도의 번호. 늦게 끝난 옛 시도가 새 연결을 건드리지 않게
+let blocked=false;
+function play(){a.play().then(()=>{blocked=false;},e=>{if(want&&e.name==='NotAllowedError'){blocked=true;set('wait','Tap once more');}});}
+function drop(){turn++;clearTimeout(timer);const p=pc;pc=null;if(p){p.onconnectionstatechange=p.ontrack=null;p.close();}}
+function stop(){want=false;tries=0;drop();unmeter();mic&&mic.getTracks().forEach(x=>x.stop());mic=null;a.pause();set('','Tap to connect');}
+function retry(now){if(!want)return;drop();set('wait','Reconnecting…');
+  timer=setTimeout(()=>link().catch(()=>retry()),now?0:Math.min(8000,500*2**tries++));}
+async function getMic(){
+  if(!canMic||mic&&mic.getTracks().some(x=>x.readyState==='live'))return;      // 전화가 오면 iOS 가 마이크를 끊는다. 그때만 다시 연다
+  unmeter();
+  try{mic=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true}});}catch(err){mic=null;}
   if(mic) try{meter(mic);}catch(err){}
-  pc=new RTCPeerConnection({iceServers:[]});
-  if(mic) mic.getTracks().forEach(x=>pc.addTrack(x,mic)); else pc.addTransceiver('audio',{direction:'recvonly'});
-  pc.ontrack=e=>{ms.addTrack(e.track);a.play().catch(()=>set('wait','Tap once more'));};
-  pc.onconnectionstatechange=()=>{const st=pc&&pc.connectionState;
-    if(st==='connected') set('on',mic?'Listening · mic on':'Listening');
-    else if(['failed','disconnected'].includes(st)){stop();s.textContent='Disconnected — tap again';}};
-  await pc.setLocalDescription(await pc.createOffer());
-  await new Promise(r=>{if(pc.iceGatheringState==='complete')r();else{pc.onicegatheringstatechange=()=>{if(pc.iceGatheringState==='complete')r();};setTimeout(r,1500);}});
-  const res=await fetch('/offer',{method:'POST',headers:{'Content-Type':'application/json'},
-    body:JSON.stringify({sdp:pc.localDescription.sdp,type:pc.localDescription.type,mic:!!mic})});
-  await pc.setRemoteDescription(await res.json());
 }
-t.onclick=async()=>{if(pc){stop();return;}try{await start();}catch(e){stop();s.textContent='Error: '+e;}};
+async function link(){const id=turn;try{await dial(id);}catch(e){if(id===turn)throw e;}}
+async function dial(id){
+  await getMic();if(!want||id!==turn)return;
+  const p=pc=new RTCPeerConnection({iceServers:[]});
+  if(mic) mic.getTracks().forEach(x=>p.addTrack(x,mic)); else p.addTransceiver('audio',{direction:'recvonly'});
+  p.ontrack=e=>{ms.getTracks().forEach(x=>ms.removeTrack(x));ms.addTrack(e.track);play();};
+  p.onconnectionstatechange=()=>{if(p!==pc)return;const st=p.connectionState;clearTimeout(timer);
+    if(st==='connected'){tries=0;set('on',mic?'Listening · mic on':'Listening');}
+    else if(st==='disconnected'){set('wait','Reconnecting…');timer=setTimeout(retry,2500);}      // 잠깐이면 저절로 돌아온다
+    else if(st==='failed'||st==='closed')retry();};
+  timer=setTimeout(retry,12000);      // 이 안에 이어지지 않으면 처음부터 다시
+  await p.setLocalDescription(await p.createOffer());
+  await new Promise(r=>{if(p.iceGatheringState==='complete')r();else{p.onicegatheringstatechange=()=>{if(p.iceGatheringState==='complete')r();};setTimeout(r,1500);}});
+  const res=await fetch('/offer',{method:'POST',headers:{'Content-Type':'application/json'},signal:AbortSignal.timeout&&AbortSignal.timeout(8000),
+    body:JSON.stringify({sdp:p.localDescription.sdp,type:p.localDescription.type,mic:!!mic})});
+  if(!res.ok)throw new Error('server '+res.status);
+  const ans=await res.json();if(p===pc)await p.setRemoteDescription(ans);
+}
+async function start(){
+  want=true;ms=new MediaStream();a.srcObject=ms;a.play().catch(()=>{});   // 누른 순간에 재생을 열어 둔다(iOS)
+  set('wait','Connecting…');await link();
+}
+const lost=()=>want&&(!pc||['disconnected','failed','closed'].includes(pc.connectionState));
+addEventListener('online',()=>{if(lost()){tries=0;retry(true);}});      // 망이 돌아왔거나 화면으로 돌아오면 기다리지 않고 잇는다
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&lost()){tries=0;retry(true);}});
+t.onclick=async()=>{if(want&&blocked){play();if(pc&&pc.connectionState==='connected')set('on',mic?'Listening · mic on':'Listening');return;}
+  if(want){stop();return;}try{await start();}catch(e){if(want)retry();}};
 </script></body></html>"""
 
 

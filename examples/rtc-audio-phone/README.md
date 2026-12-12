@@ -119,7 +119,7 @@ KAT_PHONE_NUMBER=070...
 Change one answer of the setup: `python3 auth.py url|owner|kat`. Log: `phone.log`.
 
 More numbers that may call (landline or 070 too): `python3 auth.py owner-add 0212345678`, remove with `owner-del`, list with `owners`.
-They apply from the next call, without a restart. `owner` replaces the whole list with one number.
+They are kept in `~/.config/rtc-audio-phone/registered_phone_numbers` and apply from the next call, without a restart. `owner` replaces the whole list with one number.
 
 For a short test, `python3 auth.py any on` accepts **every** caller, hidden numbers too: anyone who calls the 070 number can then
 talk to Claude on this machine and hear its sound. Turn it off with `any off` (applies from the next call).
@@ -152,7 +152,7 @@ uv run --script test_bridge.py    # both directions with test tones, on temporar
 
 ```bash
 export RTC_AUDIO_PHONE_DIR=/tmp/phone-test RTC_AUDIO_PHONE_LOCAL_TEST=1 RTC_AUDIO_PHONE_MODE=claude
-python3 auth.py setup; echo 01000000000 > $RTC_AUDIO_PHONE_DIR/owner
+python3 auth.py setup; echo 01000000000 > $RTC_AUDIO_PHONE_DIR/registered_phone_numbers
 uv run --script phone_server.py &
 uv run --script test_call.py "지금 무슨 일을 할 수 있어요?"
 ```

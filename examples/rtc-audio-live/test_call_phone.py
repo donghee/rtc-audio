@@ -32,7 +32,7 @@ async def gemini():
     L.phone = phone()
     async def step(s, text, sec=9):
         L.wrote = time.monotonic(); log.append("나: " + text); await s.send_realtime_input(text=text); await asyncio.sleep(sec); L.flush()
-    async with L.client.aio.live.connect(model=live.MODEL, config=L.config()) as s:
+    async with L.client.aio.live.connect(model=await live.live_model.pick(L.client, live.MODEL), config=L.config()) as s:
         L.session = s; L.ready.set(); out = L.flush
         def flush(*w):
             if t := L.said["피클"].strip(): log.append("피클: " + t)

@@ -1,10 +1,11 @@
 #!/bin/bash
 # rtc-audio-live: 브라우저나 전화로 Gemini Live 와 끊김 없이 대화하고, 일은 tmux 창의 Claude Code 에게 맡긴다 (실험)
 #   rtc-audio-live start [tmux 대상]   지금 tmux 창(또는 대상)의 Claude 를 뒤에 두고 켠다. 브라우저·전화는 켜져 있는 것을 그대로 쓴다
+#                                      다른 모델로: RTC_AUDIO_LIVE_MODEL=gemini-3.1-flash-live-preview rtc-audio-live start
 #   rtc-audio-live stop                끈다. 원래대로 Claude 음성 입력과 답 읽어 주기를 쓴다
 #   rtc-audio-live status
 #   rtc-audio-live log                 대화 기록을 따라가며 본다
-# GEMINI_API_KEY 환경 변수가 있어야 한다. 켜져 있는 동안 말소리와 Claude 의 답이 Google 로 간다.
+# GEMINI_API_KEY 가 이 폴더의 .env, 저장소 맨 위 .env, 환경 변수 중 하나에 있어야 한다 (이 순서로 찾는다). 켜져 있는 동안 말소리와 Claude 의 답이 Google 로 간다.
 E=$(cd "$(dirname "$(readlink -f "$0")")" && pwd); PIDF=$E/live.pid; LOG=$E/live.log
 OFF=(~/.claude/tts-off ~/.claude/tts-no-autotap)   # 켜져 있는 동안 답 읽어 주기 훅(tts-on-stop.sh)과 녹음 자동 재시작을 쉬게 한다
 running(){ [ -f "$PIDF" ] && kill -0 "$(cat "$PIDF")" 2>/dev/null; }
@@ -15,7 +16,7 @@ case "$1" in
   start)
     T=$(tmux display-message -p -t "${2:-$TMUX_PANE}" '#{pane_id}' 2>/dev/null)
     [ -n "$T" ] && [ "$(tmux display-message -p -t "$T" '#{pane_current_command}')" = claude ] || { echo "Claude Code 가 도는 tmux 창이 아니에요: ${2:-$TMUX_PANE}"; exit 1; }
-    [ -n "$GEMINI_API_KEY" ] || { echo "GEMINI_API_KEY 가 없어요"; exit 1; }
+    python3 "$E/../live_model.py" "$E" || { echo "GEMINI_API_KEY 가 없어요 ($E/.env 나 환경 변수)"; exit 1; }
     pactl list short sinks | cut -f2 | grep -qx rtc_mic_sink || { echo "먼저 rtc-audio term 이나 rtc-audio phone 을 켜세요"; exit 1; }
     running && "$0" stop >/dev/null
     ( umask 077; touch "$LOG" ); chmod 600 "$LOG"; N=$(wc -l < "$LOG")
@@ -32,5 +33,5 @@ case "$1" in
     rm -f "$PIDF"; quiet_off; echo "꺼짐. 원래 방식(Claude 음성 입력과 읽어 주기)으로 돌아왔어요" ;;
   status|"") running && { echo "켜짐"; grep -v -e ' 나: ' -e ' 피클: ' "$LOG" | tail -3; } || echo "꺼짐" ;;
   log) tail -n 40 -f "$LOG" ;;
-  *) sed -n '2,7p' "$0"; exit 1 ;;
+  *) sed -n '2,8p' "$0"; exit 1 ;;
 esac

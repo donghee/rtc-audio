@@ -14,7 +14,7 @@ nothing to create or clean up per call, and the person on the phone cannot reach
 
 ## Use
 
-Needs a working [rtc-audio-phone](../rtc-audio-phone) (`rtc-audio phone`) and `GEMINI_API_KEY`.
+Needs a working [rtc-audio-phone](../rtc-audio-phone) (`rtc-audio phone`) and `GEMINI_API_KEY` in `.env` in this folder (or at the top of the repository, or in the environment).
 
 ```bash
 ./auto-call-assistant 5678 "Ask how they feel today and whether anything hurts" --name 홍길동 --from 김철수

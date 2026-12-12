@@ -15,10 +15,12 @@ from array import array
 from pathlib import Path
 from google import genai
 from google.genai import types
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import live_model
 
 E = lambda name, default: os.environ.get("RTC_AUDIO_LIVE_" + name) or default
 TARGET = E("TARGET", "")
-MODEL = E("MODEL", "gemini-4-live")
+MODEL = E("MODEL", "latest")                  # latest: 가장 새로운 Gemini Live. 이름을 주면 그것만 쓴다
 VOICE = E("VOICE", "Kore")
 MIC_SINK = E("MIC_SINK", "rtc_mic_sink")      # 브라우저와 전화가 마이크 소리를 트는 곳. 여기에 소리를 트는 프로그램이 있으면 누가 이어진 것이다
 SPEAKER = E("SPEAKER", "rtc_speaker")
@@ -193,9 +195,9 @@ async def someone():
 # ── 대화 ────────────────────────────────────────────────
 class Live:
     def __init__(self):
-        self.client = genai.Client(api_key=os.environ["GEMINI_API_KEY"], http_options={"api_version": "v1beta"})
+        self.client = genai.Client(api_key=live_model.key(Path(__file__).resolve().parent), http_options={"api_version": "v1beta"})
         self.claude, self.player, self.phone = Claude(), Player(), Phone()
-        self.ended = 0.0
+        self.ended, self.model = 0.0, live_model.KNOWN
         self.session, self.ready, self.handle, self.jobs, self.said = None, asyncio.Event(), None, set(), {"나": "", "피클": ""}
         self.prompt = PROMPT.read_text()      # 파일이 없으면 켤 때 바로 안다
         self.tell, self.words, self.loud, self.wrote = asyncio.Lock(), 0, 0.0, 0.0      # 피클이 말한 글자 수, 사용자 소리·말이 마지막으로 있던 때
@@ -238,6 +240,7 @@ class Live:
                 if n == 0 and self.session is session:
                     await session.send_tool_response(function_responses=[types.FunctionResponse(
                         id=fc.id, name=fc.name, response={"result": result, "scheduling": "WHEN_IDLE"})])
+                    if "flash" in self.model: continue      # 플래시는 도구의 결과만으로는 말을 꺼내지 않는다. 바로 글로도 전한다
                 else:
                     await self.session.send_realtime_input(text=f"(앞서 맡긴 {fc.name} 의 결과다. 아직 안 전했으면 사용자에게 전해라)\n{result}")
                 for _ in range(80):       # 말하기 시작하는지 본다. 끼어들면 결과가 묻히므로 다시 전한다
@@ -290,14 +293,14 @@ class Live:
     async def talk(self):
         """누가 이어져 있는 동안의 대화 하나. 접속은 10분쯤마다 끊기므로 이어서 다시 접속한다."""
         back = self.handle is not None and time.monotonic() - self.ended < RESUME_SEC
-        if not back: self.handle = None
+        if not back: self.handle, self.model = None, await live_model.pick(self.client, MODEL)      # 이어 할 때는 하던 모델 그대로
         fails, hello, self.prompt = 0, True, PROMPT.read_text()
         gone, play = asyncio.create_task(self.gone()), asyncio.create_task(self.player.run())
         try:
             while not gone.done():
                 try:
-                    async with self.client.aio.live.connect(model=MODEL, config=self.config()) as s:
-                        self.session = s; self.ready.set(); log.info("Gemini 접속 (%s)", "이어서" if self.handle else "새 대화")
+                    async with self.client.aio.live.connect(model=self.model, config=self.config()) as s:
+                        self.session = s; self.ready.set(); log.info("Gemini 접속 (%s, %s)", "이어서" if self.handle else "새 대화", self.model)
                         if hello or not self.handle:
                             await s.send_realtime_input(text="(끊겼다가 다시 연결됐다. 다시 연결됐다고만 짧게 말해라)" if back and self.handle else "(방금 연결됐다. 한 문장으로 짧게 인사해라)")
                         hello = False
@@ -314,6 +317,7 @@ class Live:
                     self.ready.clear(); fails += 1
                     log.warning("Gemini 접속이 끊김: %s %s", type(e).__name__, str(e)[:200])
                     if fails >= 2: self.handle = None       # 이어 하기가 안 되면 새 대화로
+                    if fails >= 2 and MODEL == "latest" and self.model != live_model.KNOWN: self.model = live_model.KNOWN; log.warning("시험해 본 모델로 바꿈: %s", self.model)
                     await asyncio.wait([gone], timeout=min(30, 2 ** fails))
         finally:
             self.ready.clear(); self.flush(); self.player.clear(); self.ended = time.monotonic()
@@ -337,5 +341,5 @@ async def main():
     except asyncio.CancelledError: log.info("꺼짐")
 
 if __name__ == "__main__":
-    if not TARGET or not os.environ.get("GEMINI_API_KEY"): sys.exit("RTC_AUDIO_LIVE_TARGET 과 GEMINI_API_KEY 가 있어야 한다")
+    if not TARGET or not live_model.key(Path(__file__).resolve().parent): sys.exit("RTC_AUDIO_LIVE_TARGET 과 GEMINI_API_KEY 가 있어야 한다")
     asyncio.run(main())

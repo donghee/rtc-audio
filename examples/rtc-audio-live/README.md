@@ -15,7 +15,8 @@ The audio path is the same as in [rtc-audio-term](../rtc-audio-term) (WebRTC) an
 
 ## Use
 
-Needs what rtc-audio-term needs, plus `GEMINI_API_KEY` in the environment.
+Needs what rtc-audio-term needs, plus `GEMINI_API_KEY`, looked up in this order: `.env` in this folder, `.env` at the top of the repository, the environment
+(`chmod 600 .env`; git ignores it).
 
 ```bash
 rtc-audio live            # in the Claude Code pane (or: rtc-audio live start <tmux target>); prints the address
@@ -40,7 +41,8 @@ Open `/live` over https, tap the circle, and talk. It is the `/term` page with a
 How Gemini talks and what it hands over is written in [`prompt.md`](prompt.md). It is read again for every new conversation: edit it, then reconnect.
 The tools and the limits on phone calls are in `live.py`.
 
-Settings (`RTC_AUDIO_LIVE_…`): `MODEL` (`gemini-4-live`), `VOICE` (`Kore`), `PROMPT` (another prompt file), `MIC_SINK`, `SPEAKER`.
+Settings (`RTC_AUDIO_LIVE_…`): `MODEL` (`latest`: the newest `gemini-<version>-live` your key can use, or a model name;
+if a new one fails, the tested one in `live_model.py` is used), `VOICE` (`Kore`), `PROMPT` (another prompt file), `MIC_SINK`, `SPEAKER`.
 
 ## Privacy and safety
 

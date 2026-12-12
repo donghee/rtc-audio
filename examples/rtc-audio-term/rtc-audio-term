@@ -20,7 +20,7 @@ case "$1" in
     # 브라우저는 ignore-size 없이 붙는다: 브라우저에서 쓰는 동안 창이 브라우저 크기로 커진다(tmux window-size latest).
     # 보기 전용은 서버가 입력을 버려서 지킨다. tmux 는 read-only 로 붙이지 않는다:
     # read-only 클라이언트가 가장 최근 클라이언트가 되면 다른 프로그램의 send-keys 가 "client is read-only" 로 실패한다
-    RTC_AUDIO_TERM_TARGET=$T RTC_AUDIO_TERM_READONLY=$RO RTC_AUDIO_SERVER=$E/rtc_audio_term.py "$RTC" start || exit 1
+    RTC_AUDIO_TERM_TARGET=$T RTC_AUDIO_TERM_READONLY=$RO RTC_AUDIO_SERVER=${RTC_AUDIO_PAGES:-$E/rtc_audio_term.py} "$RTC" start || exit 1
     echo "$T $WHERE $LABEL" > "$STATE"
     echo "터미널 화면 켜짐: tmux $T = $WHERE ($LABEL). 페이지를 새로고침하세요" ;;
   stop)

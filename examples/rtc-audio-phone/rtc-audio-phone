@@ -1,0 +1,43 @@
+#!/bin/bash
+# rtc-audio-phone: 브라우저 마이크·스피커 대신 070 전화로 rtc-audio 의 가상 장치를 쓰고, 페이지에서 tmux 터미널을 본다
+#   rtc-audio-phone setup              처음 한 번: nginx 바깥 주소, 내 휴대전화 번호, kat 계정·API 키·070 번호를 묻는다
+#   rtc-audio-phone start [--read-only] [--claude] [--no-register] [tmux 대상]
+#                                      페이지(전화 링크 + 터미널)를 띄우고 전화를 받기 시작한다
+#     --read-only    터미널 보기 전용     --claude  가상 장치 대신 전화 전용 Claude(읽기·검색만)가 받는다
+#     --no-register  kat 번호는 건드리지 않는다(시험용)
+#   rtc-audio-phone stop               전화를 끄고 원래 rtc-audio 서버로 되돌린다
+#   rtc-audio-phone status
+E=$(cd "$(dirname "$(readlink -f "$0")")" && pwd); D=$(cd "$E/../.." && pwd); RTC=$D/rtc-audio
+PIDF=$E/phone.pid; LOG=$E/phone.log; READY=$E/phone.ready; URL=http://127.0.0.1:${RTC_AUDIO_PORT:-8790}
+phone_running(){ [ -f "$PIDF" ] && kill -0 "$(cat "$PIDF")" 2>/dev/null; }
+phone_off(){ if phone_running; then kill "$(cat "$PIDF")"; for _ in $(seq 100); do phone_running || break; sleep 0.1; done; fi; rm -f "$PIDF"; }
+server_off(){ [ -f "$D/server.pid" ] && kill "$(cat "$D/server.pid")" 2>/dev/null; rm -f "$D/server.pid"; sleep 1; }
+page_on(){ curl -fs -m 3 -o /dev/null "$URL/phone"; }
+
+case "$1" in
+  setup) cd "$E" && python3 auth.py init && echo "설정 끝. 이제 rtc-audio-phone start" ;;
+  start)
+    shift; RO=0; LABEL="입력 가능"; OPT=(); REG=1; T=
+    for a in "$@"; do case "$a" in
+      --read-only) RO=1; LABEL="보기 전용" ;; --claude) OPT+=("$a") ;; --no-register) OPT+=("$a"); REG=0 ;;
+      -*) echo "모르는 옵션: $a"; exit 1 ;; *) T=$a ;; esac; done
+    T=${T:-${TMUX_PANE:-$(tmux display-message -p '#{session_name}' 2>/dev/null)}}
+    tmux has-session -t "$T" 2>/dev/null || { echo "tmux 세션이 없어요: $T"; exit 1; }
+    [ $REG = 0 ] || python3 "$E/auth.py" ready || { echo "먼저 설정하세요: $E/rtc-audio-phone setup"; exit 1; }
+    phone_off; rm -f "$E/../rtc-audio-term/term.target"; server_off   # rtc-audio-term 페이지를 쓰던 중이면 이 페이지로 바뀐다
+    export RTC_AUDIO_PHONE_TARGET=$T RTC_AUDIO_PHONE_READONLY=$RO
+    RTC_AUDIO_SERVER=${RTC_AUDIO_PAGES:-$E/rtc_audio_phone.py} "$RTC" start >/dev/null || { echo "페이지 서버 시작 실패: $D/server.log"; exit 1; }
+    [ $RO = 1 ] && export RTC_AUDIO_PHONE_VOICE_TAP=0   # 보기 전용이면 창에 키를 보내지 않는다
+    ( umask 077; : > "$LOG" ); setsid nohup "$E/phone.sh" "${OPT[@]}" >>"$LOG" 2>&1 </dev/null &
+    echo $! > "$PIDF"; echo "전화 준비 중…"
+    for _ in $(seq 150); do [ -f "$READY" ] && break; phone_running || break; sleep 1; done
+    "$E/rtc-audio-phone" status; echo "터미널: tmux $T ($LABEL)"
+    [ -f "$READY" ] || { echo "전화 시작 실패:"; tail -5 "$LOG"; exit 1; } ;;
+  stop) phone_off; server_off; "$RTC" start; echo "전화 꺼짐. 원래 rtc-audio 페이지로 돌아왔어요" ;;
+  status|"")
+    IP=$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<NF;i++) if($i=="src"){print $(i+1); exit}}')
+    echo "페이지: $(page_on && echo "켜짐 http://$IP:${RTC_AUDIO_PORT:-8790}" || echo 꺼짐) · 전화: $(phone_running && { [ -f "$READY" ] && echo "받는 중" || echo "준비 중"; } || echo 꺼짐)"
+    [ "$(pactl get-default-sink)" = rtc_speaker ] && [ "$(pactl get-default-source)" = rtc_mic ] \
+      || echo "참고: 기본 출력·입력이 RTC 가 아니에요. Claude 음성과 이으려면 rtc-audio all" ;;
+  *) sed -n '2,10p' "$0"; exit 1 ;;
+esac

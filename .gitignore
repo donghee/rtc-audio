@@ -8,3 +8,5 @@ __pycache__/
 nf-icons.woff2
 vendor/
 term.target
+phone.ready
+.env*

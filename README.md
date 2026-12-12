@@ -18,6 +18,8 @@ No app to install: open a page in Safari/Chrome on the same network and tap once
 ./rtc-audio start    # create RTC-Speaker / RTC-Mic and start the server (:8790 http, :8791 https)
 ./rtc-audio all      # make RTC-Speaker / RTC-Mic the default output / input
 ./rtc-audio local    # switch defaults back to the original devices
+./rtc-audio term     # /term: the page with a tmux terminal; / stays the plain page (stop: ./rtc-audio term stop)
+./rtc-audio phone    # answer a 070 number and serve /phone (stop: ./rtc-audio phone stop)
 ./rtc-audio test     # play a 2 s test tone on RTC-Speaker
 ./rtc-audio status
 ./rtc-audio stop     # stop the server and remove the virtual devices
@@ -73,6 +75,12 @@ Then on the browser's device (iPhone example):
 `RTC_AUDIO_SERVER=<file> rtc-audio start` runs that file instead of `server.py`.
 
 Example: [`examples/rtc-audio-term`](examples/rtc-audio-term) adds a read-only tmux terminal to the page.
+
+Example: [`examples/rtc-audio-phone`](examples/rtc-audio-phone) uses a phone call to an 070 number instead of the browser's
+microphone and speaker; the page has a call link and the same terminal.
+
+`rtc-audio term` and `rtc-audio phone` serve `/`, `/term` and `/phone` from one server without a login: anyone who can reach the port can
+type into the terminal. Put a password in front of it before you expose it through a reverse proxy.
 
 ## Notes
 

@@ -16,12 +16,23 @@ rtc-audio status   # virtual devices, server, default output/input
 rtc-audio start    # create RTC-Speaker / RTC-Mic and start the server (:8790 http, :8791 https)
 rtc-audio all      # make RTC-Speaker / RTC-Mic the default output and input (previous ones are saved)
 rtc-audio local    # restore the saved default output and input
+rtc-audio term     # /term: WebRTC button + tmux terminal (stop: rtc-audio term stop)
+rtc-audio phone    # answer the 070 number, /phone: call link + terminal (stop: rtc-audio phone stop)
 rtc-audio test     # 2 s test tone on RTC-Speaker
 rtc-audio stop     # stop the server, remove the virtual devices, restore defaults
 rtc-audio cert     # one-time https certificate for the microphone page (see below)
 ```
 
 `start` prints the URLs. The server runs with `uv run --script server.py`; dependencies are declared inline, no venv.
+
+`/rtc-audio term` and `/rtc-audio phone`: the user has asked for that page, so just run the command from your own shell (it attaches
+this Claude Code pane). **Always tell the user the addresses it prints** ("접속 주소"): the page they asked for first, outside (https) before
+home (http), then the 070 number if the phone is on. Do this every time, also when it was already running (`rtc-audio phone status` prints them too). Both use one server (`examples/rtc_audio_pages.py`):
+`/` is the plain WebRTC page, `/term` the terminal, `/phone` the call page, all open at the same time. When a microphone or a call
+connects on any of them, `voice_tap.py` turns on Claude voice input and checks that it really started (log lines `voice-tap:`). `term` leaves a running phone
+alone; `phone` restarts it, which drops a call in progress (check `ss -Htn state established '( sport = :8792 )'` first).
+`stop` of either turns the phone off and leaves only `/`. There is no login: if the pages are reachable from outside through nginx,
+say so in one line.
 
 ## Typical flow
 
@@ -71,6 +82,9 @@ If the IP or hostname changes, run `rtc-audio cert -f` and install the new CA on
 
 - `examples/rtc-audio-term/rtc-audio-term start [--read-only] [tmux target]` (the default way to start, see Typical flow) shows the tmux pane it was run in (or the given target) under the button (Claude Code output, voice input typed into it). The browser can type unless `--read-only`. `stop` goes back to the plain server. Reload the page after either.
 - Anyone on the network who opens the page sees the terminal, and can type into it without `--read-only`. Say so before starting it.
+- `examples/rtc-audio-phone/rtc-audio-phone start [--read-only] [tmux target]` replaces the WebRTC button with a link that calls a
+  070 number (kat); the call is bridged to RTC-Mic / RTC-Speaker. The user must run `setup` first in their own terminal (it asks
+  for secrets). `start` replaces the current page and re-points the 070 number, so ask first. `stop` goes back to the plain server.
 - Pictures from the file-preview tool don't show well in the rtc-audio-term browser terminal. When the user says
   "브라우저로" (or otherwise asks for the browser), show the picture with
   `examples/rtc-audio-term/imgcat --browser <file> [rows]` (Kitty graphics, sent straight to every attached browser;

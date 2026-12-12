@@ -119,7 +119,9 @@ If the IP or hostname changes, run `rtc-audio cert -f` and install the new CA on
   (in a pager), archives, videos. It opens a floating tmux pane on every attached terminal that can draw it (rtc-audio-term
   browsers, kitty, ghostty; `--browser` for browsers only; exits 3 if there is none). It returns at once and stays until
   `imgcat --close`; add `--time SEC` if it should go away by itself. Videos: `vidcat <file|url>` plays until the end, with sound on the
-  default output. Run both from the Claude pane. Otherwise use file-preview. An attached terminal does not mean the user is looking
+  default output. The page bsk (browser-skill) is on: `webcat` shows it live, one picture a second;
+  login and payment pages stay grey. It slows bsk down, so run `webcat --close` before delicate browser work. Run them from
+  the Claude pane. Otherwise use file-preview. An attached terminal does not mean the user is looking
   at it, so don't decide from that.
 
 ## Rules for the agent

@@ -156,6 +156,7 @@ Off: `RTC_AUDIO_TERM_VOICE_TAP=0`; another script: `RTC_AUDIO_TERM_VOICE_TAP=<pa
 ./imgcat --close                       # or close the pane
 ./vidcat clip.mp4                      # a video (imgcat hands videos and animated GIFs to vidcat). Ctrl-C or close the pane to stop
 ./vidcat https://youtu.be/... --rows 24 --start 60
+./webcat                               # the page that bsk (browser-skill) is on, live. --scope NAME, --every SEC, --left; stop: ./webcat --close
 ```
 
 Text opens in an ordinary floating pane, so any terminal shows it. Pictures and videos go to
@@ -176,6 +177,9 @@ vidcat: mpv plays the sound on this machine (RTC-Speaker after `rtc-audio all`; 
 Browsers get 12 JPEG frames a second (0.2-0.45 MB/s each), kitty and ghostty 8 PNG frames (about 1-3 MB/s each); a slow terminal
 skips frames. On a slow ssh link this also slows down typing: leave that terminal out or lower `--fps`. mpv's own `--vo=kitty` sends
 raw RGB, too much for a browser or ssh.
+
+webcat: one screenshot a second, sent only when the page has changed. Pages whose address looks like login or payment are not captured;
+the pane turns grey. Names and addresses on other pages do show. Browser commands take about twice as long meanwhile (0.2 to 0.4 s).
 
 What does not work here (checked with tmux 3.8 and xterm.js 6.1.0-beta.340, addon-image 0.10.0-beta.335):
 

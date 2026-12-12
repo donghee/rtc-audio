@@ -1,0 +1,115 @@
+#!/usr/bin/env python3
+"""webcat: watch what bsk (browser-skill) does in Chrome, live in a floating tmux pane.
+
+  webcat [--scope NAME | --session ID] [--every SEC] [--rows N] [--left] [--split] [--browser] [--all]
+  webcat --close
+
+Without --scope it follows the newest bsk session, and waits while there is none. It takes a screenshot every second (--every) and sends
+it only when the page has changed. On login and payment pages nothing is captured: the pane turns grey, so no name or password gets into the
+terminal. Close the pane, press Ctrl-C or run `webcat --close` to stop. Needs bsk and ImageMagick; exits 3 if no terminal can show pictures.
+"""
+import argparse, hashlib, json, os, re, signal, subprocess, sys, tempfile, time
+from urllib.parse import urlsplit
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+from termpic import Pane, Screen, targets, tmux
+
+# 아이디, 비밀번호, 카드번호를 넣는 화면은 찍지 않는다
+PRIVATE = re.compile(r"log-?in|sign-?in|signup|auth|passport|/ap/|sso|password|passwd|account|checkout|payment|/pay(/|$)|order/?form", re.I)
+
+
+def bsk(*a, t=20):
+    try:
+        p = subprocess.run(["bsk", *a, "--json"], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=t)
+        return json.loads(p.stdout) if p.returncode == 0 else None
+    except (OSError, ValueError, subprocess.TimeoutExpired): return None
+
+
+def session(o):
+    if o.session: return o.session
+    l = bsk("session", "list") or []
+    return max(l, key=lambda s: s.get("created_at_ms") or 0)["session_id"] if l else None
+
+
+def page(sid):
+    """지금 탭의 주소. 모르면 빈 글: 그때는 찍지 않는다."""
+    t = (bsk("tab", "list", "--session", sid, "--scope", "agent") or {}).get("tabs") or []
+    return next((x.get("url") or "" for x in t if x.get("active")), t[0].get("url") or "" if t else "")
+
+
+def private(url):
+    """가릴 화면인가. 주소를 모르는 때도 가린다."""
+    u = urlsplit(url); return not url or bool(PRIVATE.search((u.hostname or "") + u.path + "#" + u.fragment))
+
+
+def shrink(png, kind):
+    form = ["-resize", "960x", "-quality", "70", "jpg:-"] if kind == "jpg" else ["-resize", "720x", "-colors", "128", "png:-"]
+    return subprocess.run(["magick", png, "-gravity", "North", "-crop", "%[fx:w]x%[fx:min(h,w*0.66)]+0+0", "+repage", *form], capture_output=True).stdout
+
+
+def grey(kind):
+    return subprocess.run(["magick", "-size", "720x475", "xc:#333", "jpg:-" if kind == "jpg" else "png:-"], capture_output=True).stdout
+
+
+def close_all():
+    n = 0
+    for l in tmux("list-panes", "-a", "-F", "#{pane_id} #{@termpic}").splitlines():
+        if l.endswith(" web"): tmux("kill-pane", "-t", l.split()[0]); n += 1
+    return n
+
+
+def settle(pane):
+    """그림이나 영상 칸과 겹치면 빈자리로 옮긴다: 왼쪽 위, 오른쪽 아래, 왼쪽 아래 순서. 빈자리가 없으면 그대로 둔다."""
+    box = {}
+    for l in tmux("list-panes", "-t", pane.id, "-F", "#{pane_id} #{pane_left} #{pane_top} #{pane_width} #{pane_height} #{window_width} #{window_height} #{@termpic}").splitlines():
+        f = l.split()
+        if len(f) == 8: box[f[0]] = list(map(int, f[1:7]))
+    if pane.id not in box: return
+    x, y, w, h, W, H = box.pop(pane.id)
+    free = lambda x, y: all(x + w + 1 < b[0] or b[0] + b[2] + 1 < x or y + h + 1 < b[1] or b[1] + b[3] + 1 < y for b in box.values())
+    if free(x, y): return
+    for nx, ny in ((2, 2), (W - w - 2, H - h - 2), (2, H - h - 2)):
+        if ny > 0 and free(nx, ny): tmux("move-pane", "-t", pane.id, "-X", str(nx - 1), "-Y", str(ny - 1)); return
+
+
+def main():
+    a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    a.add_argument("--scope"); a.add_argument("--session"); a.add_argument("--every", type=float, default=1); a.add_argument("--rows", type=int, default=20)
+    a.add_argument("--left", action="store_true"); a.add_argument("--split", action="store_true"); a.add_argument("--all", action="store_true")
+    a.add_argument("--browser", action="store_true"); a.add_argument("--to", action="append", default=[], metavar="TTY"); a.add_argument("--close", action="store_true")
+    o = a.parse_args()
+    if o.close: print("webcat: closed %d" % close_all()); return
+    to, _ = targets(o.all, o.to, o.browser)
+    if not to: print("webcat: no attached terminal can show pictures (kitty, ghostty or an rtc-audio-term browser)", file=sys.stderr); sys.exit(3)
+    def quit(*_): raise KeyboardInterrupt
+    for g in (signal.SIGTERM, signal.SIGHUP): signal.signal(g, quit)
+    if o.scope: o.session = (bsk("sync", "--scope", o.scope) or {}).get("session_id") or sys.exit("webcat: no bsk session in scope " + o.scope)
+    close_all(); aspect = 1 / 0.66; pane = Pane(o.rows, [t for t, _ in to], aspect, o.split, o.left, "web")
+    if not o.split: settle(pane)
+    scr = [Screen(t, k, o.rows, aspect, o.left, pane) for t, k in to]
+    for s in scr: s.start()
+    d = tempfile.mkdtemp(prefix="webcat-"); png = d + "/s.png"; last, at, shots, sent, spent = None, {}, 0, 0, 0.0; pics = {}
+    try:
+        while pane.look():
+            t0 = time.monotonic(); sid = session(o); url = page(sid) if sid else ""; now = last
+            if not sid: now = "none"
+            elif private(url): now = "private"
+            elif subprocess.run(["bsk", "screenshot", "--session", sid, "--out", png, "--quiet"], stdin=subprocess.DEVNULL, capture_output=True, timeout=30).returncode == 0:
+                shots += 1; now = "private" if private(page(sid)) else hashlib.md5(open(png, "rb").read()).hexdigest()      # 찍는 사이에 로그인 화면으로 바뀌었으면 버린다
+            if now != last:
+                last = now; pics = {k: grey(k) if now in ("none", "private") else shrink(png, k) for k in {s.kind for s in scr}}; at = {}; sent += 1
+            for s in scr:      # 칸이 옮겨졌거나, 브라우저 터미널이 그림을 지웠을 수 있으면 다시 그린다
+                w = s.at()
+                if w and pics and (w != at.get(s, (0,))[0] or s.kind == "jpg" and time.monotonic() - at[s][1] > 5): at[s] = (w, time.monotonic()); s.put(pics[s.kind])
+            spent += time.monotonic() - t0; time.sleep(max(0.2, o.every - (time.monotonic() - t0)))
+    except KeyboardInterrupt: pass
+    finally:
+        for s in scr: s.halt()
+        for s in scr: s.close()
+        pane.close()
+        for f in os.listdir(d): os.unlink(os.path.join(d, f))
+        os.rmdir(d); print("webcat: %d shots, %d sent, %.1f MB, busy %.1f s" % (shots, sent, sum(s.sent for s in scr) / 1e6, spent))
+
+
+if __name__ == "__main__": main()

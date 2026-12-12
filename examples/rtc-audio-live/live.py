@@ -132,7 +132,7 @@ class Claude:
         if not await is_claude(): return "터미널에서 Claude 가 돌고 있지 않다"
         async with self.typing:
             mark = "[Call %s]" % time.strftime("%H:%M:%S")
-            await run("tmux", "send-keys", "-t", TARGET, "-l", "--", f"{mark} {task} (Asked during a live call. Keep the answer short, it will be spoken, and in the language of the request. If you changed something, leave the evidence here: output, logs or changed files. If you start agents, use agent-mode {parallel.SHOW}, unless the user chose another mode in this conversation.)")
+            await run("tmux", "send-keys", "-t", TARGET, "-l", "--", f"{mark} {task} (Live call: short spoken answer in the same language. Show evidence of changes here. Agents: {parallel.SHOW} unless the user chose otherwise.)")
             await asyncio.sleep(0.3)
             await run("tmux", "send-keys", "-t", TARGET, "Enter")
             log.info("job %s %s", mark, task); start = time.monotonic()

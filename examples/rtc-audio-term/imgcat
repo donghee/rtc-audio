@@ -1,86 +1,127 @@
 #!/usr/bin/env python3
-"""imgcat: show a picture in the rtc-audio-term browser terminal (xterm.js) with the Kitty graphics protocol.
+"""imgcat: show a picture, a PDF page or a video in a floating tmux pane, on every terminal attached to tmux.
 
-  imgcat FILE [ROWS]             in this terminal (also inside tmux, through passthrough)
-  imgcat --browser FILE [ROWS]   only on the browsers attached to the running rtc-audio-term server;
-                                 exits 3 if none is attached (use another viewer then)
+  imgcat FILE [ROWS] [--page N] [--left] [--split] [--time SEC] [--all | --browser | --to TTY ...]
+  imgcat --close                 close what imgcat is showing
+  imgcat --inline FILE [ROWS]    the old way: in the text of this terminal, through tmux passthrough
 
-ROWS: lines to use (default 20); the width follows the aspect ratio.
-Non-PNG files are converted with ImageMagick (`magick`), since the protocol takes PNG.
-In tmux, plain `imgcat` goes through tmux passthrough (needs `set -g allow-passthrough on`) to every terminal on
-that pane; it keeps ROWS empty lines for the picture. `--browser` writes straight to each browser's pty
-(tmux is not involved) and draws over the top of the screen from line 2.
-Either way tmux does not know about the picture: it stays until tmux redraws those lines.
+Pictures are drawn with the Kitty graphics protocol in kitty, ghostty (also over ssh) and rtc-audio-term browsers (xterm.js).
+The command returns at once; the picture stays until you close the pane, run --close, or show another one (--time: for SEC seconds).
+ROWS: height in lines (default: 24, a PDF page: most of the window). PDF: --page N, run it again for another page.
+Videos and animated GIFs are handed to vidcat, which takes the same options and stays in the foreground.
+Terminals without a key press for an hour are left out (--all includes them); --browser: only browsers.
+Exits 3 if no attached terminal can show pictures. Needs ImageMagick (`magick`); `pdftoppm` for PDF.
 """
-import base64, os, subprocess, sys
+import argparse, base64, json, os, signal, subprocess, sys, tempfile, time
 
+sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.realpath(__file__))
+sys.path.insert(0, HERE)
+from termpic import Pane, Screen, cell, targets, tmux
 
 
-def kitty(path, rows):
-    """Kitty graphics commands that send the picture and draw it ROWS lines high without moving the cursor."""
-    data = open(path, "rb").read()
-    if not data.startswith(b"\x89PNG"):   # PNG 가 아니면 바꾼다. 폭 1200px 로 줄여 보내는 양을 줄인다
-        data = subprocess.run(["magick", path + "[0]", "-resize", "1200x>", "png:-"], capture_output=True, check=True).stdout
-    b64 = base64.b64encode(data).decode()
-    chunks = [b64[i:i + 4096] for i in range(0, len(b64), 4096)]
+def run(*a): return subprocess.run(a, capture_output=True)
+
+
+def close_all():
+    """지금 보여 주는 그림 칸을 닫는다. 그리던 프로그램은 칸이 없어진 것을 보고 스스로 치우고 끝난다."""
+    old = [l.split()[0] for l in tmux("list-panes", "-a", "-F", "#{pane_id} #{@termpic}").splitlines() if l.endswith(" image")]
+    for p in old: tmux("kill-pane", "-t", p)
+    return len(old)
+
+
+def load(path, page):
+    """그림을 PNG 바이트로. PDF 는 그 쪽을, 나머지는 첫 장면을 쓴다. (PNG, 폭, 높이, PDF 인가)"""
+    with open(path, "rb") as f: pdf = f.read(5) == b"%PDF-"
+    if pdf:
+        with tempfile.TemporaryDirectory() as d:
+            p = run("pdftoppm", "-png", "-r", "150", "-f", str(page), "-l", str(page), "-singlefile", path, d + "/p")
+            if not os.path.exists(d + "/p.png"): sys.exit("imgcat: no page %d in %s" % (page, path))
+            png = open(d + "/p.png", "rb").read()
+    else:
+        p = run("magick", path + "[0]", "-auto-orient", "-resize", "2000x2000>", "png:-"); png = p.stdout
+        if p.returncode or not png: sys.exit("imgcat: cannot read %s as a picture" % path)
+    w, h = int.from_bytes(png[16:20], "big"), int.from_bytes(png[20:24], "big")
+    return png, w, h, pdf
+
+
+def is_video(path):
+    if path.lower().endswith((".pdf", ".svg")): return False
+    r = run("ffprobe", "-v", "error", "-count_packets", "-read_intervals", "%+#3", "-select_streams", "v:0", "-show_entries", "stream=nb_read_packets", "-of", "csv=p=0", path)
+    return r.stdout.strip().split(b",")[0] not in (b"", b"0", b"1")
+
+
+def inline(path, rows):
+    png = load(path, 1)[0]; b64 = base64.b64encode(png).decode(); parts = [b64[i:i + 4096] for i in range(0, len(b64), 4096)]
+    wrap = (lambda s: "\033Ptmux;" + s.replace("\033", "\033\033") + "\033\\") if os.environ.get("TMUX") else (lambda s: s)
     # a=T 보내고 바로 그리기, f=100 PNG, r 줄 높이, C=1 커서를 옮기지 않음, q=2 응답 없음, m 이어지는 조각
-    return ["\033_G%sm=%d;%s\033\\" % ("a=T,f=100,r=%d,C=1,q=2," % rows if i == 0 else "", i < len(chunks) - 1, c)
-            for i, c in enumerate(chunks)]
+    seq = "".join(wrap("\033_G%sm=%d;%s\033\\" % ("a=T,f=100,r=%d,C=1,q=2," % rows if i == 0 else "q=2,", i < len(parts) - 1, p)) for i, p in enumerate(parts))
+    sys.stdout.write("\n" * rows + "\033[%dA" % rows + seq + "\033[%dB\r" % rows); sys.stdout.flush()
 
 
-def browser_ttys():
-    """Ptys of the tmux clients that the rtc-audio-term server started, one per attached browser."""
+def show(o, to, pic, say):
+    """뒤에 남아서 그림을 지킨다: 창을 옮겨 다니거나 크기를 바꾸면 다시 그리고, 칸이 닫히면 치운다."""
+    png, w, h, pdf = pic; ttys = [t for t, _ in to]
+    rows = o.rows or (int(tmux("display-message", "-p", "-c", ttys[0], "#{window_height}") or 40) - 6 if pdf else 24)
+    pane = Pane(rows, ttys, w / h, o.split, o.left, "image")
+    data, scr = {}, [Screen(t, k, rows, w / h, o.left, pane) for t, k in to]
+    def ready(s):
+        """그 터미널에 맞는 크기와 형식. 화면에 보이는 크기의 두 배면 충분하다 (고해상도 화면)."""
+        at = s.at()
+        if not at: return None
+        px = max(64, int(at[3] * cell(s.tty)[0] * 2)); key = (s.kind, px // 64)
+        if key not in data:
+            fmt = ["-quality", "88", "jpg:-"] if s.kind == "jpg" and opaque else ["png:-"]     # 투명한 그림은 브라우저에도 PNG
+            data[key] = subprocess.run(["magick", "png:-", "-resize", "%dx>" % px, *fmt], input=png, capture_output=True).stdout or png
+        return data[key]
+    opaque = subprocess.run(["magick", "identify", "-format", "%[opaque]", "png:-"], input=png, capture_output=True).stdout.strip().lower() == b"true"
+    for s in scr: s.start()
+    last, t0, drawn = {}, time.time(), {}
     try:
-        if not os.path.exists(os.path.join(HERE, "term.target")):   # 서버가 터미널 없이 돌고 있다
-            return []
-        top = int(open(os.path.join(HERE, "..", "..", "server.pid")).read())
-    except (OSError, ValueError):
-        return []
-    kids = {}
-    for p in filter(str.isdigit, os.listdir("/proc")):
-        try:
-            st = open("/proc/%s/stat" % p).read()
-        except OSError:
-            continue
-        name, rest = st[st.index("(") + 1:st.rindex(")")], st[st.rindex(")") + 2:].split()
-        kids.setdefault(int(rest[1]), []).append((int(p), name))
-    ttys, todo = [], [top]
-    while todo:   # 서버(uv) 아래를 따라 내려가며 tmux 클라이언트를 찾는다
-        for pid, name in kids.get(todo.pop(), []):
-            if name.startswith("tmux"):
-                try:
-                    ttys.append(os.readlink("/proc/%d/fd/0" % pid))
-                except OSError:
-                    pass
-            else:
-                todo.append(pid)
-    return ttys
+        while True:
+            for s in scr:
+                at = s.at()
+                # 자리가 바뀌었으면 다시 그린다. 브라우저는 tmux 가 화면을 새로 그리면 그림이 지워지므로 가끔 다시 그린다
+                if at != last.get(s) or (at and s.kind == "jpg" and time.time() - drawn.get(s, 0) > 5):
+                    last[s] = at; drawn[s] = time.time(); s.put(ready(s) or b"")
+            if say: say("imgcat: %s on %d terminal(s). Close the pane or run `imgcat --close`" % (os.path.basename(o.file), len(scr))); say = None
+            if o.time and time.time() - t0 > o.time: break
+            time.sleep(0.5)
+            if not pane.look(): break
+    finally:
+        for s in scr: s.halt()
+        for s in scr: s.close()
+        pane.close()
 
 
-args = sys.argv[1:]
-to_browser = args[:1] == ["--browser"]
-args = args[1:] if to_browser else args
-if not args:
-    sys.exit(__doc__)
-path, rows = args[0], int(args[1]) if len(args) > 1 else 20
+def main():
+    a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    a.add_argument("file", nargs="?"); a.add_argument("rows", nargs="?", type=int); a.add_argument("--page", type=int, default=1)
+    a.add_argument("--left", action="store_true"); a.add_argument("--split", action="store_true"); a.add_argument("--time", type=float)
+    a.add_argument("--all", action="store_true"); a.add_argument("--browser", action="store_true"); a.add_argument("--to", action="append", default=[], metavar="TTY")
+    a.add_argument("--inline", action="store_true"); a.add_argument("--close", action="store_true")
+    o = a.parse_args()
+    if o.close: n = close_all(); print("imgcat: closed %d" % n if n else "imgcat: nothing to close"); return
+    if not o.file: a.error("FILE is missing")
+    if not os.path.isfile(o.file) and "://" not in o.file: sys.exit("imgcat: no such file: " + o.file)
+    if "://" in o.file or (not o.inline and is_video(o.file)):
+        opt = ["--rows", str(o.rows or 16)] + ["--left"] * o.left + ["--split"] * o.split + ["--all"] * o.all + ["--browser"] * o.browser + [x for t in o.to for x in ("--to", t)]
+        os.execv(os.path.join(HERE, "vidcat"), ["vidcat", o.file, *opt])
+    if o.inline: inline(o.file, o.rows or 20); return
+    to, idle = targets(o.all, o.to, o.browser)
+    if not to: print("imgcat: no attached terminal can show pictures (kitty, ghostty or an rtc-audio-term browser)", file=sys.stderr); sys.exit(3)
+    pic = load(o.file, o.page); close_all()
+    r, w = os.pipe()
+    if os.fork():       # 부모: 그림이 뜨면 알리고 끝난다
+        os.close(w); msg = os.fdopen(r).read(); print(msg or "imgcat: could not open the pane"); sys.exit(0 if msg else 1)
+    os.close(r); os.setsid(); null = os.open(os.devnull, os.O_RDWR)
+    for fd in (0, 1, 2): os.dup2(null, fd)
+    def quit(*_): raise KeyboardInterrupt
+    for g in (signal.SIGTERM, signal.SIGHUP): signal.signal(g, quit)
+    def say(m): os.write(w, m.encode()); os.close(w)
+    try: show(o, to, pic, say)
+    except KeyboardInterrupt: pass
 
-if to_browser:
-    ttys = browser_ttys()
-    if not ttys:
-        print("imgcat: no browser attached to rtc-audio-term", file=sys.stderr); sys.exit(3)
-    seq = "\0337\033[2;1H" + "".join(kitty(path, rows)) + "\0338"   # 커서 저장, 2행 1열에 그리고, 되돌리기
-    for t in ttys:
-        try:
-            with open(t, "w") as f:
-                f.write(seq)
-            print("imgcat: sent to", t)
-        except OSError as e:
-            print("imgcat: %s: %s" % (t, e), file=sys.stderr)
-    sys.exit(0)
 
-wrap = (lambda s: "\033Ptmux;" + s.replace("\033", "\033\033") + "\033\\") if os.environ.get("TMUX") else (lambda s: s)
-sys.stdout.write("\n" * rows + "\033[%dA" % rows                    # 자리를 비우고 맨 위로 (tmux 도 커서를 같이 옮긴다)
-                 + "".join(wrap(c) for c in kitty(path, rows))
-                 + "\033[%dB\r" % rows)                              # 그림 아래로
-sys.stdout.flush()
+if __name__ == "__main__":
+    main()

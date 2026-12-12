@@ -148,20 +148,28 @@ Off: `RTC_AUDIO_TERM_VOICE_TAP=0`; another script: `RTC_AUDIO_TERM_VOICE_TAP=<pa
 ## Pictures in the terminal
 
 ```bash
-./imgcat photo.jpg                # in this terminal, 20 lines high (inside tmux: through passthrough)
-./imgcat photo.jpg 12             # 12 lines high
-./imgcat --browser photo.jpg 14   # only on the browsers attached to rtc-audio-term; exit 3 if none
+./imgcat photo.jpg                     # floating tmux pane, top right. Returns at once; the picture stays
+./imgcat report.pdf --page 3           # a PDF page, most of the window high. Run it again for another page
+./imgcat photo.jpg 40 --left           # 40 lines high, top left. --time 10: for 10 seconds
+./imgcat --close                       # or close the pane
+./vidcat clip.mp4                      # a video (imgcat hands videos and animated GIFs to vidcat). Ctrl-C or close the pane to stop
+./vidcat https://youtu.be/... --rows 24 --start 60
 ```
 
-`--browser` finds the tmux clients the server started (one per browser) and writes the picture straight to
-their ptys, over the top of the screen from line 2. It sends to every attached browser: it cannot tell which one
-(if any) the person is actually looking at, so let the person ask for it ("show it in the browser"). tmux is not involved, so it also works while a full-screen
-program (for example Claude Code) runs in the pane; it stays until those lines are redrawn.
+Both show it on **every terminal attached to tmux that can draw pictures**: rtc-audio-term browsers (xterm.js), kitty and ghostty, also
+over ssh. tmux tells them apart by `#{client_termtype}`. Terminals without a key press for an hour are left out (`--all` includes them,
+`--browser` only browsers, `--to /dev/pts/N` picks one). With none attached they exit 3. They cannot tell which terminal the person is
+looking at. The pane needs tmux 3.7 or later; it takes no keys, so Claude Code below it stays usable. `--split` makes a normal pane.
 
-`imgcat` sends the picture with the Kitty graphics protocol (PNG; other formats are converted with
-ImageMagick `magick`), which xterm.js's image addon draws. Inside tmux it goes through tmux passthrough
-(`set -g allow-passthrough on`) and places the picture directly. tmux does not know about it: `imgcat` keeps
-empty lines for it, and it stays until tmux redraws those lines. Other terminals on the same pane get it too.
+tmux only provides the empty pane. The picture goes straight to each terminal's tty with the Kitty graphics protocol (`termpic.py`):
+PNG, or JPEG for browsers, which decode it by content. It is drawn in a pane of its own because pictures are tied to the text lines:
+over a scrolling pane they scroll away. When a terminal switches to another tmux window the picture is removed there and drawn again
+when it comes back. `imgcat --inline FILE` is the old way, in the text through tmux passthrough (`set -g allow-passthrough on`).
+
+vidcat: mpv plays the sound on this machine (RTC-Speaker after `rtc-audio all`; it does not travel over ssh) and is the clock.
+Browsers get 12 JPEG frames a second (0.2-0.45 MB/s each), kitty and ghostty 8 PNG frames (about 1-3 MB/s each); a slow terminal
+skips frames. On a slow ssh link this also slows down typing: leave that terminal out or lower `--fps`. mpv's own `--vo=kitty` sends
+raw RGB, too much for a browser or ssh.
 
 What does not work here (checked with tmux 3.8 and xterm.js 6.1.0-beta.340, addon-image 0.10.0-beta.335):
 

@@ -6,7 +6,7 @@ Claude Code in a tmux pane, keeps talking with you meanwhile, and tells you the 
 
 ```
 browser (WebRTC) or phone call ──▶ RTC-Mic ──▶ live.py ◀──▶ Gemini Live
-             ▲                                  │   │ ask_claude · read_terminal · press_key · call_phone
+             ▲                                  │   │ ask_claude · ask_quick · read_terminal · press_key · call_phone
              └───────── RTC-Speaker ◀───────────┘   ▼
                                                  tmux pane: Claude Code
 ```
@@ -36,13 +36,29 @@ Open `/live` over https, tap the circle, and talk. It is the `/term` page with a
   `tts-no-autotap`, used by the hook in `rtc-audio-term/claude`, are created and removed again), so nothing is heard or said twice.
 - Jobs are typed into the pane as `[통화 12:34:56] …`. The answer is read from Claude Code's session files in `~/.claude`, which are not a
   documented interface; without them, the visible screen is used.
+- Light lookups go to `ask_quick` instead: each one starts a new Claude (Haiku, or Opus if it is hard, see [parallel-assistant](../parallel-assistant)) as a
+  background session, up to three at once, so they don't wait for a long job. Watch them in `claude agents`. They can only search the web (no commands,
+  no files, no MCP) and don't know the conversation; what they can't do goes to the pane.
+  Gemini speaks a short version; the full answer, with sources, is shown by Claude Code in the pane when it is free, and kept in `~/.local/share/parallel-assistant/`. A plain answer took 5 to 6 s, a web search about 12 s.
 - A result is told when neither side is speaking, and again if it got lost because you interrupted.
 
 How Gemini talks and what it hands over is written in [`prompt.md`](prompt.md). It is read again for every new conversation: edit it, then reconnect.
 The tools and the limits on phone calls are in `live.py`.
 
-Settings (`RTC_AUDIO_LIVE_…`): `MODEL` (`latest`: the newest `gemini-<version>-live` your key can use, or a model name;
-if a new one fails, the tested one in `live_model.py` is used), `VOICE` (`Kore`), `PROMPT` (another prompt file), `MIC_SINK`, `SPEAKER`.
+Settings (`RTC_AUDIO_LIVE_…`): `MODEL` (the full API name, default `gemini-4-live`; see below), `VOICE` (`Kore`), `PROMPT` (another prompt file), `MIC_SINK`, `SPEAKER`.
+
+### Qwen instead of Gemini
+
+```bash
+RTC_AUDIO_LIVE_MODEL=qwen-audio-3.1-realtime-plus rtc-audio live   # answers when you stop talking; Korean speech and transcript
+RTC_AUDIO_LIVE_MODEL=qwen-audio-3.1-live rtc-audio live            # listens while it speaks
+```
+
+Needs `DASHSCOPE_API_KEY` and `WORKSPACE_ID` (Alibaba Cloud Model Studio), looked up like the Gemini key. `QWEN_LIVE_REGION` is the region of the key
+(`cn-beijing`, or `ap-southeast-1` for Singapore), `QWEN_LIVE_LANGUAGE` the language of realtime-plus (`ko`). Your voice then goes to Alibaba Cloud.
+
+In our short tests `qwen-audio-3.1-live` left the Korean transcript mostly empty, and once said it would hand over a job without doing it.
+With auto-call-assistant it never hung up by itself, so no summary was written: keep Gemini for that. The code is in [`qwen_live.py`](../qwen_live.py).
 
 ## Privacy and safety
 

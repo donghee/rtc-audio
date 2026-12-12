@@ -19,6 +19,7 @@ Each one tries a different way of talking to Claude Code:
 - [`rtc-audio-phone`](examples/rtc-audio-phone): replaces the browser's audio with an ordinary phone call through a Korean 070 number, in both directions.
 - [`rtc-audio-live`](examples/rtc-audio-live): puts Gemini Live in front for a natural conversation you can interrupt, and hands the real work to Claude Code in tmux.
 - [`auto-call-assistant`](examples/auto-call-assistant): phones someone for you, asks what you wanted to know, and leaves a report, the conversation as text and a recording.
+- [`parallel-assistant`](examples/parallel-assistant): hands several lookups to several Claudes at once, as background sessions you can watch in `claude agents`, and collects the answers.
 
 ## Requirements
 

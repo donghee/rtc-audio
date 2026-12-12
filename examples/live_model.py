@@ -1,42 +1,32 @@
-"""가장 새로운 Gemini Live 모델의 이름. rtc-audio-live 와 auto-call-assistant 가 같이 쓴다.
-Google 에는 Live 모델의 "latest" 이름이 없어서, 쓸 수 있는 모델 목록에서 gemini-<버전>-live 중 버전이 가장 높은 것을 고른다.
-통역용·미리 보기·깊이 생각하는 모델(-translate, -preview, -extended-thinking)은 쓰임이 달라서 뺀다."""
-import asyncio, os, re, sys
+"""앞에서 대화할 Live 모델에 접속할 준비를 한다. rtc-audio-live 와 auto-call-assistant 가 같이 쓴다.
+모델 이름은 API 의 전체 이름 그대로다: gemini-4-live, qwen-audio-3.1-live, qwen-audio-3.1-realtime-plus (Qwen 은 qwen_live.py)."""
+import os, re, sys
 from pathlib import Path
 
-KNOWN = "gemini-4-live"      # 이 코드로 시험해 본 모델. 목록을 못 받거나 새 모델이 안 맞으면 이것을 쓴다
+DEFAULT = "gemini-4-live"
 
 
-def key(folder):
-    """Gemini API 키. 찾는 순서: 그 예제 폴더의 .env, 저장소 맨 위 .env, 환경 변수 GEMINI_API_KEY. 없으면 빈 글."""
+def key(folder, name):
+    """API 키. 찾는 순서: 그 예제 폴더의 .env, 저장소 맨 위 .env, 환경 변수. 없으면 빈 글."""
     for f in (Path(folder) / ".env", Path(__file__).resolve().parent.parent / ".env"):
         try: lines = f.read_text().splitlines()
         except OSError: continue
         for l in lines:
-            if m := re.fullmatch(r"\s*(?:export\s+)?GEMINI_API_KEY\s*=\s*[\"']?([^\"'#\s]+)[\"']?\s*(?:#.*)?", l): return m[1]
-    return os.environ.get("GEMINI_API_KEY", "")
+            if m := re.fullmatch(r"\s*(?:export\s+)?" + name + r"\s*=\s*[\"']?([^\"'#\s]+)[\"']?\s*(?:#.*)?", l): return m[1]
+    return os.environ.get(name, "")
 
 
-def newest(names):
-    found = [(tuple(map(int, m[1].split("."))), m[0]) for n in names if (m := re.fullmatch(r"gemini-(\d+(?:\.\d+)*)-live", n.removeprefix("models/")))]
-    return max(found)[1] if found else KNOWN
+def missing(folder, model):
+    """이 모델을 쓰는 데 없는 키의 이름들."""
+    return [n for n in (("DASHSCOPE_API_KEY", "WORKSPACE_ID") if model.startswith("qwen") else ("GEMINI_API_KEY",)) if not key(folder, n)]
+
+def client(folder, model):
+    if model.startswith("qwen"):
+        import qwen_live
+        return qwen_live.Client(key(folder, "DASHSCOPE_API_KEY"), key(folder, "WORKSPACE_ID"))
+    from google import genai
+    return genai.Client(api_key=key(folder, "GEMINI_API_KEY"), http_options={"api_version": "v1beta"})
 
 
-async def pick(client, wanted="latest"):
-    """wanted 가 latest 면 가장 새로운 것, 아니면 그대로."""
-    if wanted != "latest": return wanted
-    async def names(): return [m.name async for m in await client.aio.models.list(config={"page_size": 1000})]
-    try: return newest(await asyncio.wait_for(names(), 4))
-    except Exception: return KNOWN
-
-
-async def usable(client, model, config):
-    """model 에 이 설정으로 접속되면 그 이름, 안 되면 시험해 본 모델. 새 모델일 때만 실제로 접속해 본다."""
-    if model == KNOWN: return model
-    try:
-        async with asyncio.timeout(8):
-            async with client.aio.live.connect(model=model, config=config): return model
-    except Exception: return KNOWN
-
-
-if __name__ == "__main__": raise SystemExit(0 if key(sys.argv[1]) else 1)      # live_model.py <폴더>: 키가 있는지만 알려 준다
+if __name__ == "__main__":       # live_model.py <폴더> [모델]: 없는 키의 이름을 알려 준다
+    if m := missing(sys.argv[1], (sys.argv[2:] or [DEFAULT])[0]): print(" ".join(m)); raise SystemExit(1)

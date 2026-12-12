@@ -12,7 +12,6 @@ import argparse, asyncio, base64, json, logging, os, re, sys, time, urllib.error
 from datetime import datetime
 from pathlib import Path
 import numpy as np, soxr
-from google import genai
 from google.genai import types
 from websockets.asyncio.server import serve
 
@@ -22,7 +21,7 @@ import auth, call as phone
 sys.path.insert(0, str(HERE.parent))
 import live_model
 
-MODEL = os.environ.get("AUTO_CALL_MODEL", "latest")      # latest: 가장 새로운 Gemini Live
+MODEL = os.environ.get("AUTO_CALL_MODEL") or live_model.DEFAULT      # API 의 전체 이름 (live_model.py)
 VOICE = os.environ.get("AUTO_CALL_VOICE", "Kore")
 OUT = Path(os.environ.get("AUTO_CALL_DIR", Path.home() / ".local/share/auto-call-assistant"))
 RING, MAX_SEC, SILENT_SEC = 30, 300, 15       # 울리는 시간, 통화 한도, 둘 다 조용하면 끊는 시간
@@ -96,7 +95,10 @@ class Talk:
                 if c.interrupted:
                     await self.ws.send(json.dumps({"event": "clear"})); self.flush("AI")
                     cut = self.pos(); del self.ours[cut * 2:]; self.play_end = min(self.play_end, cut)
-                if c.input_transcription and c.input_transcription.text: self.flush("AI"); self.now_said["상대"] += c.input_transcription.text; self.last = self.heard = time.monotonic()
+                if c.input_transcription and c.input_transcription.text:
+                    self.last = self.heard = time.monotonic()
+                    if c.input_transcription.text.strip(): self.flush("AI")      # Qwen 은 빈 글로 온다
+                    self.now_said["상대"] += c.input_transcription.text
                 if c.output_transcription and c.output_transcription.text: self.flush("상대"); self.now_said["AI"] += c.output_transcription.text; self.last = self.spoke = time.monotonic()
                 for part in (c.model_turn.parts or []) if c.model_turn else []:
                     if part.inline_data and len(x := down.resample_chunk(np.frombuffer(part.inline_data.data, np.int16))): await self.speak(x)
@@ -125,7 +127,7 @@ class Talk:
     async def run(self, ws):
         self.ws, self.t0, self.last = ws, time.monotonic(), time.monotonic()
         try:
-            async with self.client.aio.live.connect(model=self.model, config=self.config()) as s:
+            async with self.client.aio.live.connect(model=MODEL, config=self.config()) as s:
                 await s.send_realtime_input(text="(상대가 전화를 받았다. 인사하고 시작해라)")
                 ts = [asyncio.create_task(c) for c in (self.phone_to_gemini(s), self.gemini_to_phone(s), self.watch(), self.over.wait())]
                 done, _ = await asyncio.wait(ts, return_when=asyncio.FIRST_COMPLETED)
@@ -157,13 +159,11 @@ async def main():
     if len(n) != 4: n = auth.norm(n)      # 끝 네 자리가 82 로 시작하면 norm 이 국가번호로 안다
     hit = [o for o in auth.owners() if o == n or (len(n) == 4 and o.endswith(n))]
     if len(hit) != 1: sys.exit("등록된 번호가 아니에요" if not hit else "끝자리가 같은 번호가 여럿이에요. 전체 번호로 해 주세요")
-    if not live_model.key(HERE): sys.exit("GEMINI_API_KEY 가 없어요")
+    if no := live_model.missing(HERE, MODEL): sys.exit(" ".join(no) + " 가 없어요")
     if not (HERE.parent / "rtc-audio-phone/phone.ready").exists(): sys.exit("전화 서비스가 꺼져 있어요. 먼저 rtc-audio phone")
     if auth.outgoing(): sys.exit("다른 전화를 걸고 있어요")
     talk, came, ended = Talk(a.name, a.task, a.sender), asyncio.Event(), asyncio.Event()
-    talk.client = genai.Client(api_key=live_model.key(HERE), http_options={"api_version": "v1beta"})
-    talk.model = await live_model.pick(talk.client, MODEL)
-    if MODEL == "latest": talk.model = await live_model.usable(talk.client, talk.model, talk.config())      # 걸기 전에 골라 둔다: 받은 뒤에 기다리게 하지 않는다
+    talk.client = live_model.client(HERE, MODEL)
 
     async def accept(ws):
         if came.is_set(): return

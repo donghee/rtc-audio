@@ -1,17 +1,17 @@
 #!/bin/bash
-# TalkToGenie: 리눅스 소리 ↔ 브라우저(WebRTC). 가상 스피커 "RTC-Speaker" + 가상 마이크 "RTC-Mic" + 서버(server.py)
-#   talktogenie start     가상 스피커를 만들고 서버를 띄운다 → 브라우저에서 주소 열기
-#   talktogenie stop      서버를 끄고 가상 스피커를 지운다 (기본 출력도 원래대로)
-#   talktogenie status
-#   talktogenie all       모든 소리를 브라우저로 (기본 출력을 RTC-Speaker 로, 기본 입력을 RTC-Mic 로)
-#   talktogenie local     원래 스피커·마이크로 되돌림
-#   talktogenie term      /term 에 터미널 페이지를 켠다. 전화가 켜져 있으면 그대로 둔다
-#   talktogenie phone     070 전화 서비스와 /phone 페이지를 켠다
-#   talktogenie phone call 전화번호   070 번호로 전화를 건다 (허용한 번호로만, 통화료가 나온다)
-#                       둘 다 / 는 원래 페이지, /term 과 /phone 이 함께 열린다. 끄기: talktogenie term|phone stop
-#   talktogenie live      라이브 모델이 대화하고 일은 이 tmux 창의 Claude 에게 맡긴다 (실험). 전화도 함께 켠다. 끄기: talktogenie live stop
-#   talktogenie test      시험음 2초를 RTC-Speaker 로 재생
-#   talktogenie cert      https(마이크)용 인증서를 만든다: 이 컴퓨터 이름·IP 로만 쓸 수 있게 제한한 CA + 서버 인증서.
+# talk-to-genie: 리눅스 소리 ↔ 브라우저(WebRTC). 가상 스피커 "RTC-Speaker" + 가상 마이크 "RTC-Mic" + 서버(server.py)
+#   talk-to-genie start     가상 스피커를 만들고 서버를 띄운다 → 브라우저에서 주소 열기
+#   talk-to-genie stop      서버를 끄고 가상 스피커를 지운다 (기본 출력도 원래대로)
+#   talk-to-genie status
+#   talk-to-genie all       모든 소리를 브라우저로 (기본 출력을 RTC-Speaker 로, 기본 입력을 RTC-Mic 로)
+#   talk-to-genie local     원래 스피커·마이크로 되돌림
+#   talk-to-genie term      /term 에 터미널 페이지를 켠다. 전화가 켜져 있으면 그대로 둔다
+#   talk-to-genie phone     070 전화 서비스와 /phone 페이지를 켠다
+#   talk-to-genie phone call 전화번호   070 번호로 전화를 건다 (허용한 번호로만, 통화료가 나온다)
+#                       둘 다 / 는 원래 페이지, /term 과 /phone 이 함께 열린다. 끄기: talk-to-genie term|phone stop
+#   talk-to-genie live      라이브 모델이 대화하고 일은 이 tmux 창의 Claude 에게 맡긴다 (실험). 전화도 함께 켠다. 끄기: talk-to-genie live stop
+#   talk-to-genie test      시험음 2초를 RTC-Speaker 로 재생
+#   talk-to-genie cert      https(마이크)용 인증서를 만든다: 이 컴퓨터 이름·IP 로만 쓸 수 있게 제한한 CA + 서버 인증서.
 #                       CA 키는 만든 직후 지운다. certs/ca.crt 를 휴대폰에 설치하고 신뢰로 켠다
 D=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
 PORT=${RTC_AUDIO_PORT:-8790}
@@ -40,7 +40,7 @@ case "$1" in
     C=$D/certs; mkdir -p "$C"; chmod 700 "$C"; H=$(hostname); IP=$(ip_addr)
     [ -f "$C/server.crt" ] && [ "$2" != -f ] && { echo "이미 있어요: $C (다시 만들려면 cert -f, 폰에 새 CA 를 다시 설치해야 해요)"; exit 1; }
     rm -f "$C"/ca.* "$C"/server.*; ( cd "$C"
-    openssl req -x509 -newkey rsa:2048 -nodes -days 3650 -keyout ca.key -out ca.crt -subj "/CN=talktogenie local CA ($H)" \
+    openssl req -x509 -newkey rsa:2048 -nodes -days 3650 -keyout ca.key -out ca.crt -subj "/CN=talk-to-genie local CA ($H)" \
       -addext "basicConstraints=critical,CA:TRUE,pathlen:0" -addext "keyUsage=critical,keyCertSign,cRLSign" \
       -addext "nameConstraints=critical,permitted;DNS:$H.lan,permitted;DNS:$H.local,permitted;DNS:$H,permitted;IP:$IP/255.255.255.255" 2>/dev/null
     openssl req -newkey rsa:2048 -nodes -keyout server.key -out server.csr -subj "/CN=$H" 2>/dev/null

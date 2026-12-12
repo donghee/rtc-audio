@@ -2,11 +2,11 @@
 # requires-python = ">=3.12,<3.14"
 # dependencies = ["aiortc>=1.17", "aiohttp>=3.9"]
 # ///
-"""TalkToGenie: 리눅스 가상 스피커(rtc_speaker)의 소리를 WebRTC 로 브라우저에 보내고,
+"""talk-to-genie: 리눅스 가상 스피커(rtc_speaker)의 소리를 WebRTC 로 브라우저에 보내고,
 브라우저 마이크 소리를 받아 가상 마이크(rtc_mic)로 넣는다.
 
 브라우저에서 http://<이 컴퓨터>:8790 (마이크까지는 https://<이 컴퓨터>:8791) 을 열고 ▶ / 🎙 를 누른다. 앱 설치 없음.
-실행: talktogenie start   (가상 스피커가 없으면 만들고 이 서버를 띄운다)
+실행: talk-to-genie start   (가상 스피커가 없으면 만들고 이 서버를 띄운다)
 """
 import asyncio, fractions, json, logging, os, ssl, time
 from aiohttp import web
@@ -21,7 +21,7 @@ MIC_SINK = os.environ.get("RTC_AUDIO_MIC_SINK", "rtc_mic_sink")     # 브라우�
 CERTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "certs")
 RATE, CH, SAMPLES = 48000, 2, 960            # 20ms 씩
 BYTES = SAMPLES * CH * 2
-log = logging.getLogger("talktogenie")
+log = logging.getLogger("talk-to-genie")
 
 
 class ParecTrack(MediaStreamTrack):
@@ -100,8 +100,8 @@ html,body{margin:0;height:100%;background:#111;color:#eee;font-family:-apple-sys
 </style></head>
 <body><div id="t"><div id="c"><canvas id="m"></canvas><span id="e">🎧</span></div><div id="s">Tap to connect</div>
 <div id="i">On Linux this shows up as the output device <b>RTC-Speaker</b> and the input device <b>RTC-Mic</b>.<br>
-<code>talktogenie all</code> makes RTC-Speaker and RTC-Mic the default output and input, so all Linux audio and the microphone go through this page.<br>
-<code>talktogenie local</code> switches the defaults back to the original speaker and microphone.</div></div><div id="h"></div>
+<code>talk-to-genie all</code> makes RTC-Speaker and RTC-Mic the default output and input, so all Linux audio and the microphone go through this page.<br>
+<code>talk-to-genie local</code> switches the defaults back to the original speaker and microphone.</div></div><div id="h"></div>
 <audio id="a" autoplay playsinline></audio>
 <script>
 // 버튼 하나: 누르면 듣기 + (https 면) 마이크를 한 연결로 켠다. 다시 누르면 끈다. 화면 어디를 눌러도 된다.
@@ -191,7 +191,7 @@ t.onclick=async()=>{if(want&&blocked){play();if(pc&&pc.connectionState==='connec
 
 async def ca(request):
     return web.FileResponse(os.path.join(CERTS, "ca.crt"), headers={"Content-Type": "application/x-x509-ca-cert",
-                            "Content-Disposition": "attachment; filename=talktogenie-ca.crt"})
+                            "Content-Disposition": "attachment; filename=talk-to-genie-ca.crt"})
 
 
 async def offer(request):
@@ -256,6 +256,6 @@ def run(app):
 
 if __name__ == "__main__":
     import voice_tap
-    app = make_app()    # talktogenie start 를 실행한 tmux 창이 Claude 창이면, 마이크가 연결될 때 녹음을 켠다 (끄기: RTC_AUDIO_VOICE_TAP=0)
+    app = make_app()    # talk-to-genie start 를 실행한 tmux 창이 Claude 창이면, 마이크가 연결될 때 녹음을 켠다 (끄기: RTC_AUDIO_VOICE_TAP=0)
     app.middlewares.append(voice_tap.on_webrtc(voice_tap.find("RTC_AUDIO_VOICE_TAP"), os.environ.get("TMUX_PANE", ""), log, pcs))
     run(app)

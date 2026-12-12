@@ -86,8 +86,9 @@ If the IP or hostname changes, run `rtc-audio cert -f` and install the new CA on
   070 number (kat); the call is bridged to RTC-Mic / RTC-Speaker. The user must run `setup` first in their own terminal (it asks
   for secrets). `start` replaces the current page and re-points the 070 number, so ask first. `stop` goes back to the plain server.
 - Pictures from the file-preview tool don't show well in the rtc-audio-term browser terminal. When the user says
-  "브라우저로" (or otherwise asks for the browser or the terminal), show it with `examples/rtc-audio-term/imgcat <file> [rows]`:
-  a picture, a PDF page (`--page N`) or a video, in a floating tmux pane on every attached terminal that can draw it (rtc-audio-term
+  "브라우저로" (or otherwise asks for the browser or the terminal), show it with `examples/rtc-audio-term/imgcat <file> [rows]`.
+  It takes any file: pictures, PDF, HWP, Word, Excel, PowerPoint (one page, `--page N`; it prints the page count), text, Markdown and code
+  (in a pager), archives, videos. It opens a floating tmux pane on every attached terminal that can draw it (rtc-audio-term
   browsers, kitty, ghostty; `--browser` for browsers only; exits 3 if there is none). It returns at once and stays until
   `imgcat --close`; add `--time SEC` if it should go away by itself. Videos: `vidcat <file|url>` plays until the end, with sound on the
   default output. Run both from the Claude pane. Otherwise use file-preview. An attached terminal does not mean the user is looking

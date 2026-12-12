@@ -145,18 +145,21 @@ only the start chime; typed text in the input box (tapping would send it) → wa
 The simple `claude/claude-voice-tap` here has no `--dry-run`, so this needs a script that prints `할 일: start|stop|send`.
 Off: `RTC_AUDIO_TERM_VOICE_TAP=0`; another script: `RTC_AUDIO_TERM_VOICE_TAP=<path>`.
 
-## Pictures in the terminal
+## Files, pictures and videos in the terminal
 
 ```bash
 ./imgcat photo.jpg                     # floating tmux pane, top right. Returns at once; the picture stays
-./imgcat report.pdf --page 3           # a PDF page, most of the window high. Run it again for another page
+./imgcat report.pdf --page 3           # one page, most of the window high. Run it again for another page
+./imgcat plan.hwp                      # HWP, Word, Excel, PowerPoint, ODF: converted to PDF first, then like a PDF
+./imgcat notes.md                      # text, code, archives, audio info: as text in a pager (mouse scrolls, q closes)
 ./imgcat photo.jpg 40 --left           # 40 lines high, top left. --time 10: for 10 seconds
 ./imgcat --close                       # or close the pane
 ./vidcat clip.mp4                      # a video (imgcat hands videos and animated GIFs to vidcat). Ctrl-C or close the pane to stop
 ./vidcat https://youtu.be/... --rows 24 --start 60
 ```
 
-Both show it on **every terminal attached to tmux that can draw pictures**: rtc-audio-term browsers (xterm.js), kitty and ghostty, also
+Text opens in an ordinary floating pane, so any terminal shows it. Pictures and videos go to
+**every terminal attached to tmux that can draw them**: rtc-audio-term browsers (xterm.js), kitty and ghostty, also
 over ssh. tmux tells them apart by `#{client_termtype}`. Terminals without a key press for an hour are left out (`--all` includes them,
 `--browser` only browsers, `--to /dev/pts/N` picks one). With none attached they exit 3. They cannot tell which terminal the person is
 looking at. The pane needs tmux 3.7 or later; it takes no keys, so Claude Code below it stays usable. `--split` makes a normal pane.
@@ -165,6 +168,9 @@ tmux only provides the empty pane. The picture goes straight to each terminal's 
 PNG, or JPEG for browsers, which decode it by content. It is drawn in a pane of its own because pictures are tied to the text lines:
 over a scrolling pane they scroll away. When a terminal switches to another tmux window the picture is removed there and drawn again
 when it comes back. `imgcat --inline FILE` is the old way, in the text through tmux passthrough (`set -g allow-passthrough on`).
+
+Converted PDFs stay in `~/.cache/rtc-audio-term` (readable only by you) for 30 days, named by the content of the file: the next page opens
+at once, and a changed file is converted again. LibreOffice does office files, `rhwp` does HWP/HWPX.
 
 vidcat: mpv plays the sound on this machine (RTC-Speaker after `rtc-audio all`; it does not travel over ssh) and is the clock.
 Browsers get 12 JPEG frames a second (0.2-0.45 MB/s each), kitty and ghostty 8 PNG frames (about 1-3 MB/s each); a slow terminal

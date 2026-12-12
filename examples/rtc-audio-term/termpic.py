@@ -5,7 +5,9 @@ A frame goes straight to each terminal's tty with the Kitty graphics protocol. t
 import base64, fcntl, os, struct, subprocess, sys, termios, threading, time
 
 HERE = os.path.dirname(os.path.realpath(__file__))
-IDS = (7101, 7102)      # 두 그림을 번갈아 쓴다: 새 장면이 그려질 때까지 앞 장면이 남아 있어 깜빡이지 않는다
+# 두 그림을 번갈아 쓴다: 새 장면이 그려질 때까지 앞 장면이 남아 있어 깜빡이지 않는다.
+# 번호는 프로그램마다 다르다: 앞 그림을 치우면서 방금 띄운 새 그림까지 지우지 않게
+IDS = tuple(10000 + os.getpid() % 500000 * 2 + i for i in (0, 1))
 WIPE = "".join("\033_Ga=d,d=I,i=%d,q=2\033\\" % i for i in IDS)
 
 

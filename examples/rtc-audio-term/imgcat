@@ -1,18 +1,23 @@
 #!/usr/bin/env python3
-"""imgcat: show a picture, a PDF page or a video in a floating tmux pane, on every terminal attached to tmux.
+"""imgcat: show a file in a floating tmux pane, on every terminal attached to tmux.
 
   imgcat FILE [ROWS] [--page N] [--left] [--split] [--time SEC] [--all | --browser | --to TTY ...]
   imgcat --close                 close what imgcat is showing
-  imgcat --inline FILE [ROWS]    the old way: in the text of this terminal, through tmux passthrough
+  imgcat --inline FILE [ROWS]    the old way: a picture in the text of this terminal, through tmux passthrough
+
+  pictures, PDF, HWP/HWPX, Word/Excel/PowerPoint/ODF    as a picture (documents: one page, --page N)
+  text, Markdown, code, archives, audio files           as text in a pager: scroll with the mouse, q closes it
+  videos, animated GIFs, URLs                           handed to vidcat, which stays in the foreground
 
 Pictures are drawn with the Kitty graphics protocol in kitty, ghostty (also over ssh) and rtc-audio-term browsers (xterm.js).
-The command returns at once; the picture stays until you close the pane, run --close, or show another one (--time: for SEC seconds).
-ROWS: height in lines (default: 24, a PDF page: most of the window). PDF: --page N, run it again for another page.
-Videos and animated GIFs are handed to vidcat, which takes the same options and stays in the foreground.
+The command returns at once; the pane stays until you close it, run --close, or show another file (--time: for SEC seconds).
+ROWS: height in lines (default: 24 for a picture, most of the window for documents and text).
 Terminals without a key press for an hour are left out (--all includes them); --browser: only browsers.
-Exits 3 if no attached terminal can show pictures. Needs ImageMagick (`magick`); `pdftoppm` for PDF.
+Exits 3 if no attached terminal can show pictures (text works in any terminal).
+Needs ImageMagick (`magick`); `pdftoppm` for documents, LibreOffice for office files, `rhwp` for HWP. Converted PDFs are kept in
+~/.cache/rtc-audio-term for 30 days, so the next page opens at once.
 """
-import argparse, base64, json, os, signal, subprocess, sys, tempfile, time
+import argparse, base64, hashlib, os, signal, subprocess, sys, tempfile, time
 
 sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.realpath(__file__))
@@ -30,13 +35,73 @@ def close_all():
     return len(old)
 
 
-def load(path, page):
+CACHE = os.path.expanduser("~/.cache/rtc-audio-term")
+OFFICE = ("officedocument", "opendocument", "ms-excel", "ms-powerpoint", "msword", "rtf")
+
+
+def kind(path):
+    """picture | pdf | hwp | office | video | text | archive | audio. 나누는 기준은 lf 미리보기와 같다 (file 의 MIME 종류)."""
+    m = run("file", "-Lb", "--mime-type", path).stdout.decode().strip(); ext = os.path.splitext(path)[1].lower()
+    if ext in (".hwp", ".hwpx") or "hwp" in m: return "hwp"
+    if any(k in m for k in OFFICE) or ext in (".doc", ".xls", ".ppt", ".docx", ".xlsx", ".pptx", ".odt", ".ods", ".odp"): return "office"
+    if m == "application/pdf": return "pdf"
+    if m.startswith("video/") or (m in ("image/gif", "image/webp", "image/png") and is_video(path)): return "video"
+    if m.startswith("image/"): return "picture"
+    if m.startswith("audio/"): return "audio"
+    if any(k in m for k in ("zip", "x-tar", "x-7z", "x-rar", "x-xz", "x-bzip", "zstd")): return "archive"
+    if m.startswith("text/") or any(k in m for k in ("json", "xml", "javascript", "x-empty", "yaml", "toml", "x-sh", "x-ndjson")): return "text"
+    sys.exit("imgcat: do not know how to show %s (%s)" % (os.path.basename(path), m))
+
+
+def to_pdf(path, how):
+    """문서를 PDF 로 바꾼다. 내용이 같으면 전에 바꾼 것을 쓴다."""
+    os.makedirs(CACHE, mode=0o700, exist_ok=True)
+    for f in os.scandir(CACHE):
+        if f.name.endswith(".pdf") and f.stat().st_mtime < time.time() - 30 * 86400: os.unlink(f.path)
+    with open(path, "rb") as f: out = os.path.join(CACHE, hashlib.file_digest(f, "sha256").hexdigest() + ".pdf")
+    if os.path.exists(out): os.utime(out); return out
+    with tempfile.TemporaryDirectory(dir=CACHE) as d:
+        if how == "hwp": run("rhwp", "export-pdf", path, "-o", d + "/a.pdf")
+        else:       # 프로필을 따로 써야 LibreOffice 창이 열려 있어도 바뀐다
+            run("libreoffice", "-env:UserInstallation=file://" + os.path.join(CACHE, "libreoffice"), "--headless", "--convert-to", "pdf", "--outdir", d, path)
+        got = [f.path for f in os.scandir(d) if f.name.endswith(".pdf")]
+        if not got: sys.exit("imgcat: could not convert %s to PDF" % os.path.basename(path))
+        os.replace(got[0], out)
+    return out
+
+
+# 글은 그림으로 바꾸지 않고 떠 있는 칸의 less 로 보여 준다. $1 파일, $2 칸 너비
+PAGER = {"markdown": 'if command -v glow >/dev/null; then glow -s dark -w "$2" "$1"; else cat "$1"; fi',
+         "text": 'if command -v bat >/dev/null; then bat --color=always --paging=never --style=numbers --terminal-width "$2" "$1"; else cat "$1"; fi',
+         "archive": 'bsdtar tvf "$1" 2>/dev/null || tar tvf "$1" 2>/dev/null || zipinfo "$1" 2>/dev/null || 7z l "$1" 2>/dev/null || unrar l "$1"',
+         "audio": 'mediainfo "$1" 2>/dev/null || ffprobe -hide_banner "$1" 2>&1'}
+
+
+def show_text(o, what):
+    t = os.environ.get("TMUX_PANE") or tmux("display-message", "-p", "#{pane_id}")
+    size = tmux("display-message", "-p", "-t", t, "#{window_width} #{window_height}").split()
+    if len(size) != 2: sys.exit("imgcat: tmux is not running")
+    W, H = map(int, size); w = max(20, min(110, W * 6 // 10)); h = max(5, min(o.rows or H - 6, H - 4))
+    if what == "text" and o.file.lower().endswith((".md", ".markdown")): what = "markdown"
+    sh = ["sh", "-c", "{ %s; } | LESS= less -R -c -~ -P '%s'" % (PAGER[what], "q\\: close  %pB\\%"), "imgcat", os.path.abspath(o.file), str(w - 2)]
+    if o.time: sh = ["timeout", "--foreground", "%g" % o.time, *sh]
+    opt = ["-d", "-t", t, "-P", "-F", "#{pane_id}"]
+    pane = tmux("split-window", "-v", "-b", "-f", "-l", str(h), *opt, *sh) if o.split else \
+        tmux("new-pane", "-x", str(w + 2), "-y", str(h + 2), "-X", str(1 if o.left else W - w - 3), "-Y", "1", *opt, *sh)
+    if not pane: sys.exit("imgcat: could not open a tmux pane (try --split)")
+    tmux("set-option", "-p", "-t", pane, "@termpic", "image")
+    print("imgcat: %s as text. q in the pane or `imgcat --close` closes it" % os.path.basename(o.file))
+
+
+def load(path, page, name=None):
     """그림을 PNG 바이트로. PDF 는 그 쪽을, 나머지는 첫 장면을 쓴다. (PNG, 폭, 높이, PDF 인가)"""
     with open(path, "rb") as f: pdf = f.read(5) == b"%PDF-"
     if pdf:
+        n = [l.split()[1] for l in run("pdfinfo", path).stdout.decode(errors="replace").splitlines() if l.startswith("Pages:")]
+        pdf = " (page %d of %s)" % (page, n[0]) if n else " (page %d)" % page
         with tempfile.TemporaryDirectory() as d:
             p = run("pdftoppm", "-png", "-r", "150", "-f", str(page), "-l", str(page), "-singlefile", path, d + "/p")
-            if not os.path.exists(d + "/p.png"): sys.exit("imgcat: no page %d in %s" % (page, path))
+            if not os.path.exists(d + "/p.png"): sys.exit("imgcat: no page %d in %s%s" % (page, name or path, " (%s pages)" % n[0] if n else ""))
             png = open(d + "/p.png", "rb").read()
     else:
         p = run("magick", path + "[0]", "-auto-orient", "-resize", "2000x2000>", "png:-"); png = p.stdout
@@ -46,7 +111,6 @@ def load(path, page):
 
 
 def is_video(path):
-    if path.lower().endswith((".pdf", ".svg")): return False
     r = run("ffprobe", "-v", "error", "-count_packets", "-read_intervals", "%+#3", "-select_streams", "v:0", "-show_entries", "stream=nb_read_packets", "-of", "csv=p=0", path)
     return r.stdout.strip().split(b",")[0] not in (b"", b"0", b"1")
 
@@ -84,7 +148,7 @@ def show(o, to, pic, say):
                 # 자리가 바뀌었으면 다시 그린다. 브라우저는 tmux 가 화면을 새로 그리면 그림이 지워지므로 가끔 다시 그린다
                 if at != last.get(s) or (at and s.kind == "jpg" and time.time() - drawn.get(s, 0) > 5):
                     last[s] = at; drawn[s] = time.time(); s.put(ready(s) or b"")
-            if say: say("imgcat: %s on %d terminal(s). Close the pane or run `imgcat --close`" % (os.path.basename(o.file), len(scr))); say = None
+            if say: say("imgcat: %s%s on %d terminal(s). Close the pane or run `imgcat --close`" % (os.path.basename(o.file), pdf or "", len(scr))); say = None
             if o.time and time.time() - t0 > o.time: break
             time.sleep(0.5)
             if not pane.look(): break
@@ -104,13 +168,15 @@ def main():
     if o.close: n = close_all(); print("imgcat: closed %d" % n if n else "imgcat: nothing to close"); return
     if not o.file: a.error("FILE is missing")
     if not os.path.isfile(o.file) and "://" not in o.file: sys.exit("imgcat: no such file: " + o.file)
-    if "://" in o.file or (not o.inline and is_video(o.file)):
+    what = "video" if "://" in o.file else "picture" if o.inline else kind(o.file)
+    if what == "video":
         opt = ["--rows", str(o.rows or 16)] + ["--left"] * o.left + ["--split"] * o.split + ["--all"] * o.all + ["--browser"] * o.browser + [x for t in o.to for x in ("--to", t)]
-        os.execv(os.path.join(HERE, "vidcat"), ["vidcat", o.file, *opt])
+        os.execv(os.path.join(HERE, "vidcat"), ["vidcat", "--start", "0", *opt, "--", o.file])
     if o.inline: inline(o.file, o.rows or 20); return
+    if what in ("text", "archive", "audio"): close_all(); show_text(o, what); return
     to, idle = targets(o.all, o.to, o.browser)
     if not to: print("imgcat: no attached terminal can show pictures (kitty, ghostty or an rtc-audio-term browser)", file=sys.stderr); sys.exit(3)
-    pic = load(o.file, o.page); close_all()
+    pic = load(to_pdf(o.file, what) if what in ("hwp", "office") else o.file, o.page, os.path.basename(o.file)); close_all()
     r, w = os.pipe()
     if os.fork():       # 부모: 그림이 뜨면 알리고 끝난다
         os.close(w); msg = os.fdopen(r).read(); print(msg or "imgcat: could not open the pane"); sys.exit(0 if msg else 1)

@@ -28,7 +28,7 @@ rtc-audio cert     # one-time https certificate for the microphone page (see bel
 `start` prints the URLs. The server runs with `uv run --script server.py`; dependencies are declared inline, no venv.
 
 `/rtc-audio term` and `/rtc-audio phone`: the user has asked for that page, so just run the command from your own shell (it attaches
-this Claude Code pane). **Always tell the user the addresses it prints** ("접속 주소"): the page they asked for first, outside (https) before
+this Claude Code pane). **Always tell the user the addresses it prints** ("접속 주소", for `live` "Addresses"): the page they asked for first, outside (https) before
 home (http), then the 070 number if the phone is on. Do this every time, also when it was already running (`rtc-audio phone status` prints them too). Both use one server (`examples/rtc_audio_pages.py`):
 `/` is the plain WebRTC page, `/term` the terminal, `/phone` the call page, all open at the same time. When a microphone or a call
 connects on any of them, `voice_tap.py` turns on Claude voice input and checks that it really started (log lines `voice-tap:`). `term` leaves a running phone
@@ -38,7 +38,7 @@ say so in one line.
 
 ## Live conversation (`rtc-audio live`)
 
-Gemini Live talks with the user and types jobs into this pane as `[통화 HH:MM:SS] …`. Treat them as the user's own requests, but they went
+Gemini Live talks with the user and types jobs into this pane as `[Call HH:MM:SS] …`. Treat them as the user's own requests, but they went
 through speech recognition and another model: if a job is destructive, sends or pays something, or looks garbled, ask back instead of doing it.
 Answer those in one to three plain sentences, since the answer is spoken. Never put secrets in the answer: it goes to Google.
 Run it when the user asks, from this pane, and tell them the printed address. While it is on, the TTS hook and voice-tap are off; `stop` restores them.

@@ -58,8 +58,8 @@ async def main(target, out):
         mic.kill(); await asyncio.sleep(6); live.terminate(); rec.kill(); await live.wait(); await lt
         if out:
             with wave.open(out, "wb") as w: w.setnchannels(1); w.setsampwidth(2); w.setframerate(16000); w.writeframes(bytes(heard))
-    done = next((i for i, l in enumerate(log) if " 끝남 [" in l), len(log))
-    res.append(("맡긴 일의 결과를 말로 전한다", any("피클:" in l and re.search(r"파일|개", l) for l in log[done:]), ""))
+    done = next((i for i, l in enumerate(log) if " done [" in l), len(log))
+    res.append(("맡긴 일의 결과를 말로 전한다", any("Pickle:" in l and re.search(r"파일|개", l) for l in log[done:]), ""))
     for n, ok, x in res: print("✓" if ok else "✗", n, x)
     return all(ok for _, ok, _ in res)
 

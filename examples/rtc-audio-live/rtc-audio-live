@@ -3,6 +3,7 @@
 #   rtc-audio-live start [tmux 대상]   지금 tmux 창(또는 대상)의 Claude 를 뒤에 두고 켠다. 브라우저·전화는 켜져 있는 것을 그대로 쓴다
 #                                      다른 모델로: RTC_AUDIO_LIVE_MODEL=gemini-4-live rtc-audio-live start
 #                                      Qwen 으로: RTC_AUDIO_LIVE_MODEL=qwen-audio-3.1-realtime-plus (또는 qwen-audio-3.1-live) rtc-audio live (DASHSCOPE_API_KEY, WORKSPACE_ID 가 있어야 한다. 말소리가 Alibaba 로 간다)
+#                                      에이전트를 다르게 보려면: PARALLEL_SHOW=team (나란히) 또는 background (칸 없이). 기본은 float (떠 있는 칸)
 #   rtc-audio-live stop                끈다. 원래대로 Claude 음성 입력과 답 읽어 주기를 쓴다
 #   rtc-audio-live status
 #   rtc-audio-live log                 대화 기록을 따라가며 본다
@@ -15,24 +16,26 @@ quiet_off(){ local f; for f in "${OFF[@]}"; do grep -qsx rtc-audio-live "$f" && 
 
 case "$1" in
   start)
+    export PARALLEL_SHOW=${PARALLEL_SHOW:-float}      # 에이전트를 보여 주는 모양: ask_quick 의 조사와, 이 창의 Claude 가 띄우는 에이전트 둘 다
+    case "$PARALLEL_SHOW" in float|team|background) ;; *) echo "PARALLEL_SHOW must be float, team or background: $PARALLEL_SHOW"; exit 1 ;; esac
     T=$(tmux display-message -p -t "${2:-$TMUX_PANE}" '#{pane_id}' 2>/dev/null)
-    [ -n "$T" ] && [ "$(tmux display-message -p -t "$T" '#{pane_current_command}')" = claude ] || { echo "Claude Code 가 도는 tmux 창이 아니에요: ${2:-$TMUX_PANE}"; exit 1; }
-    NO=$(python3 "$E/../live_model.py" "$E" ${RTC_AUDIO_LIVE_MODEL:+"$RTC_AUDIO_LIVE_MODEL"}) || { echo "$NO 가 없어요 ($E/.env 나 환경 변수)"; exit 1; }
-    pactl list short sinks | cut -f2 | grep -qx rtc_mic_sink || { echo "먼저 rtc-audio term 이나 rtc-audio phone 을 켜세요"; exit 1; }
+    [ -n "$T" ] && [ "$(tmux display-message -p -t "$T" '#{pane_current_command}')" = claude ] || { echo "Not a tmux pane running Claude Code: ${2:-$TMUX_PANE}"; exit 1; }
+    NO=$(python3 "$E/../live_model.py" "$E" ${RTC_AUDIO_LIVE_MODEL:+"$RTC_AUDIO_LIVE_MODEL"}) || { echo "Missing $NO ($E/.env or environment)"; exit 1; }
+    pactl list short sinks | cut -f2 | grep -qx rtc_mic_sink || { echo "Start rtc-audio term or rtc-audio phone first"; exit 1; }
     running && "$0" stop >/dev/null
     ( umask 077; touch "$LOG" ); chmod 600 "$LOG"; N=$(wc -l < "$LOG")
     RTC_AUDIO_LIVE_TARGET=$T setsid nohup "$E/rtc-audio-live" _run >>"$LOG" 2>&1 </dev/null &
     echo $! > "$PIDF"
-    for _ in $(seq 120); do tail -n +$((N + 1)) "$LOG" | grep -aq ' 대기: ' && break; running || break; sleep 0.5; done   # 첫 실행은 패키지를 받느라 오래 걸린다
-    running || { echo "시작 실패:"; tail -n +$((N + 1)) "$LOG" | tail -5; rm -f "$PIDF"; exit 1; }
-    echo "켜짐: 이어지면 라이브 모델(${RTC_AUDIO_LIVE_MODEL:-gemini-4-live})이 말을 걸어요. 일은 tmux $T 의 Claude 가 해요. 끄기: rtc-audio live stop" ;;
+    for _ in $(seq 120); do tail -n +$((N + 1)) "$LOG" | grep -aq ' waiting: ' && break; running || break; sleep 0.5; done   # 첫 실행은 패키지를 받느라 오래 걸린다
+    running || { echo "Failed to start:"; tail -n +$((N + 1)) "$LOG" | tail -5; rm -f "$PIDF"; exit 1; }
+    echo "On: the live model (${RTC_AUDIO_LIVE_MODEL:-gemini-4-live}) talks to you once you connect. Claude in tmux $T does the work. Agents: $PARALLEL_SHOW. Stop: rtc-audio live stop" ;;
   _run)   # start 가 뒤에서 부른다. 어떻게 끝나든 읽어 주기를 되돌린다
     quiet_on; trap 'kill $P 2>/dev/null' TERM INT; trap quiet_off EXIT
     uv run -q --script "$E/live.py" & P=$!; wait $P; wait $P 2>/dev/null ;;
   stop)
     if running; then kill "$(cat "$PIDF")"; for _ in $(seq 50); do running || break; sleep 0.1; done; fi
-    rm -f "$PIDF"; quiet_off; echo "꺼짐. 원래 방식(Claude 음성 입력과 읽어 주기)으로 돌아왔어요" ;;
-  status|"") running && { echo "켜짐"; grep -av -e ' 나: ' -e ' 피클: ' "$LOG" | tail -3; } || echo "꺼짐" ;;
+    rm -f "$PIDF"; quiet_off; echo "Off. Back to Claude voice input and reading answers aloud" ;;
+  status|"") running && { echo "On"; grep -av -e ' Me: ' -e ' Pickle: ' -e ' 나: ' -e ' 피클: ' "$LOG" | tail -3; } || echo "Off" ;;
   log) tail -n 40 -f "$LOG" ;;
-  *) sed -n '2,8p' "$0"; exit 1 ;;
+  *) sed -n '2,9p' "$0"; exit 1 ;;
 esac

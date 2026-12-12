@@ -27,9 +27,9 @@ mic_up(){ pactl list sinks short | awk '{print $2}' | grep -qx rtc_mic_sink || p
   pactl list sources short | awk '{print $2}' | grep -qx rtc_mic || pactl load-module module-remap-source \
     source_name=rtc_mic master=rtc_mic_sink.monitor source_properties=device.description=RTC-Mic >/dev/null; }
 addresses(){   # 접속할 주소. 한 줄에 "경로 이름"
-  local p name H; H=$(python3 "$D/examples/rtc-audio-phone/auth.py" show-url 2>/dev/null | sed -nE 's#^wss://([^/]+)/.*#\1#p'); echo "접속 주소:"
+  local p name H; H=$(python3 "$D/examples/rtc-audio-phone/auth.py" show-url 2>/dev/null | sed -nE 's#^wss://([^/]+)/.*#\1#p'); echo "${2:-접속 주소}:"
   while read -r p name; do echo "  $name  ${H:+https://$H$p  }http://$(ip_addr):$PORT$p"; done <<< "$1"; }
-phone_number(){ local n; n=$(curl -fs -m 3 "http://127.0.0.1:$PORT/phone/status" | sed -nE 's/.*"display": "([^"]+)", "ready": true.*/\1/p'); [ -n "$n" ] && echo "  전화번호  $n"; return 0; }
+phone_number(){ local n; n=$(curl -fs -m 3 "http://127.0.0.1:$PORT/phone/status" | sed -nE 's/.*"display": "([^"]+)", "ready": true.*/\1/p'); [ -n "$n" ] && echo "  ${1:-전화번호}  $n"; return 0; }
 running(){ [ -f "$PIDF" ] && kill -0 "$(cat "$PIDF")" 2>/dev/null; }
 # 기본 장치 바꾸기: WirePlumber 가 조금 늦게 반영해서, 바뀔 때까지(최대 2초) 기다린다. 그래야 바로 다음 확인이 맞다
 set_default(){ local kind=$1 name=$2 i; pactl "set-default-$kind" "$name" || return 1
@@ -90,11 +90,11 @@ case "$1" in
     shift; [ $# = 0 ] && set -- start
     X=$D/examples/rtc-audio-phone
     if [ "$1" = start ]; then      # 전화도 함께 켠다. 이미 켜져 있으면 그대로 두고(통화가 끊기지 않게), 전화 설정을 안 했으면 화면만 켠다
-      if python3 "$X/auth.py" ready 2>/dev/null; then "$X/rtc-audio-phone" status | grep -q '전화: 받는 중' || "$0" phone start ${2:+"$2"} >/dev/null || echo "전화는 못 켰어요: $X/phone.log"; fi
+      if python3 "$X/auth.py" ready 2>/dev/null; then "$X/rtc-audio-phone" status | grep -q '전화: 받는 중' || "$0" phone start ${2:+"$2"} >/dev/null || echo "Could not turn on the phone: $X/phone.log"; fi
       curl -fs -m 3 -o /dev/null "http://127.0.0.1:$PORT/live/status" || "$0" term start ${2:+"$2"} >/dev/null || exit 1
     fi
     "$D/examples/rtc-audio-live/rtc-audio-live" "$@" || exit 1
-    case "$1" in start|status) addresses $'/live 라이브'; phone_number ;; esac ;;
+    case "$1" in start|status) addresses '/live Live' Addresses; phone_number Phone ;; esac ;;
   test)
     ffmpeg -loglevel error -f lavfi -i "sine=frequency=660:duration=2" -ac 2 -ar 48000 -f wav - | paplay -d rtc_speaker ;;
   status|*)

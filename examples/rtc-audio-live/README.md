@@ -34,10 +34,10 @@ Open `/live` over https, tap the circle, and talk. It is the `/term` page with a
 - Gemini is connected only while a browser microphone or a call is connected.
 - While live is on, Claude Code's own recording is not started and its answers are not read aloud (`~/.claude/tts-off` and
   `tts-no-autotap`, used by the hook in `rtc-audio-term/claude`, are created and removed again), so nothing is heard or said twice.
-- Jobs are typed into the pane as `[통화 12:34:56] …`. The answer is read from Claude Code's session files in `~/.claude`, which are not a
+- Jobs are typed into the pane as `[Call 12:34:56] …`. The answer is read from Claude Code's session files in `~/.claude`, which are not a
   documented interface; without them, the visible screen is used.
 - By default a job goes to `ask_quick`; only what needs this computer or the conversation so far goes to the pane. Each one starts a new Claude (Haiku, or Opus if it is hard, see [parallel-assistant](../parallel-assistant)) as a
-  background session, up to three at once, so they don't wait for a long job. Watch them in `claude agents`. They can only search the web (no commands,
+  background session, up to five at once, so they don't wait for a long job. Each one opens in a floating pane (the default; start with `PARALLEL_SHOW=team` or `background` to change it, also for agents that the pane starts); `claude agents` lists them. They can only search the web (no commands,
   no files, no MCP) and don't know the conversation; what they can't do goes to the pane.
   Gemini speaks a short version; the full answer, with sources, is shown by Claude Code in the pane when it is free, and kept in `~/.local/share/parallel-assistant/`. A plain answer took 5 to 6 s, a web search about 12 s.
 - A result is told when neither side is speaking, and again if it got lost because you interrupted.

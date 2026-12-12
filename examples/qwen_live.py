@@ -85,10 +85,10 @@ class Session:
                     yield self.call(i["call_id"], i["name"], args if isinstance(args, dict) else {})
             elif t == "session.delegation.created" and (id := "delegation:" + m["delegation_id"]) not in self.calls:
                 if "ask_claude" in self.tools: yield self.call(id, "ask_claude", {"task": m.get("summary", "")})
-                else: self.calls.add(id); log.warning("Qwen 위임을 거절함: %s", m.get("summary", "")[:100]); await self.send("session.commentary.append", delegation_id=m["delegation_id"], content="할 수 없는 일이다. 대화만 이어 가라")
-            elif t == "error": log.warning("Qwen 오류: %s", str((m.get("error") or {}).get("message"))[:200])      # 못 이어 갈 오류면 서버가 끊는다
-            elif t == "session.closed": raise ConnectionError("Qwen 이 끊음: " + str(m.get("reason")))
-        raise ConnectionError("Qwen 접속이 끝남")
+                else: self.calls.add(id); log.warning("Qwen delegation refused: %s", m.get("summary", "")[:100]); await self.send("session.commentary.append", delegation_id=m["delegation_id"], content="할 수 없는 일이다. 대화만 이어 가라")
+            elif t == "error": log.warning("Qwen error: %s", str((m.get("error") or {}).get("message"))[:200])      # 못 이어 갈 오류면 서버가 끊는다
+            elif t == "session.closed": raise ConnectionError("closed by Qwen: " + str(m.get("reason")))
+        raise ConnectionError("Qwen connection ended")
 
 
 class Turns(Session):
@@ -123,8 +123,8 @@ class Turns(Session):
                 try: args = json.loads(m.get("arguments") or "{}")
                 except ValueError: args = {}
                 yield self.call(m["call_id"], m["name"], args if isinstance(args, dict) else {})
-            elif t == "error": log.warning("Qwen 오류: %s", str((m.get("error") or {}).get("message"))[:200])
-        raise ConnectionError("Qwen 접속이 끝남")
+            elif t == "error": log.warning("Qwen error: %s", str((m.get("error") or {}).get("message"))[:200])
+        raise ConnectionError("Qwen connection ended")
 
 
 class Client:
@@ -149,7 +149,7 @@ class Client:
             async with asyncio.timeout(15):
                 while (m := json.loads(await ws.recv())).get("type") != "session.updated":
                     if m.get("type") == "error": raise RuntimeError("Qwen: " + str((m.get("error") or {}).get("message"))[:200])
-            log.info("Qwen 설정: %s", json.dumps({k: v for k, v in m["session"].items() if k not in ("instructions", "tools", "id", "object")}, ensure_ascii=False))
+            log.info("Qwen settings: %s", json.dumps({k: v for k, v in m["session"].items() if k not in ("instructions", "tools", "id", "object")}, ensure_ascii=False))
             try: yield s
             finally:
                 if not turns:

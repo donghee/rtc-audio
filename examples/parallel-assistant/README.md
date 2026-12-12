@@ -1,6 +1,6 @@
 # parallel-assistant
 
-An experiment: hand over **several lookups at once**. Each one gets its own new Claude Code (Haiku or Opus) as a Claude Code background session, up to three at a
+An experiment: hand over **several lookups at once**. Each one gets its own new Claude Code (Haiku or Opus) as a Claude Code background session, up to five at a
 time, and the answers come back as one report. [`rtc-audio-live`](../rtc-audio-live) uses the same code for `ask_quick`, so light questions on a call
 don't wait for a long job.
 
@@ -9,7 +9,8 @@ don't wait for a long job.
 ./parallel-assistant --dir ~/src/myproject "이 프로젝트가 무엇인지 설명해 줘" "설정 파일이 어디 있는지 찾아 줘"
 ```
 
-Watch them in `claude agents` (Space: peek, Enter: open); they are named after the task, and the last ten finished ones of a run stay there (`claude rm <id>` removes one). The report goes to `~/.local/share/parallel-assistant/` (`PARALLEL_DIR`), readable
+In tmux each one opens in a floating pane that closes by itself when it is done (needs the agent-mode skill; `PARALLEL_SHOW=team` puts them side by side, `background` opens none).
+Or watch them in `claude agents` (Space: peek, Enter: open); they are named after the task, and the last ten finished ones of a run stay there (`claude rm <id>` removes one). The report goes to `~/.local/share/parallel-assistant/` (`PARALLEL_DIR`), readable
 only by you. It exits 1 if any task was not done.
 
 Haiku sees every task first. Searches, facts, summaries and short explanations it answers itself; design, root causes and judgment across many sources it

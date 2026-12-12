@@ -147,16 +147,21 @@ Off: `RTC_AUDIO_TERM_VOICE_TAP=0`; another script: `RTC_AUDIO_TERM_VOICE_TAP=<pa
 
 ## Files, pictures and videos in the terminal
 
+Four tools with the same shape: `X [open] WHAT`, `X close`, `X help`. They return at once (`--wait`: stay until it is closed) and share
+`--rows N`, `--left`, `--split`, `--browser`, `--all`, `--to TTY`. A new pane takes a free corner if another picture is in its place.
+
+| Tool | Shows | Its own commands and options |
+|---|---|---|
+| `imgcat` | pictures (several on one sheet), text, archives; hands documents and videos on | `--page N`, `--time SEC` |
+| `vidcat` | videos and URLs, with sound, one after the other | `--start SEC`, `--fps N`, `--mute` |
+| `pdfcat` | PDF, HWP, Word, Excel, PowerPoint, ODF | `next [N]`, `prev [N]`, `page [N\|first\|last]`, `--page N` |
+| `webcat` | Chrome through bsk (browser-skill) | `list`, `click N\|TEXT`, `scroll`, `back`, `--scope NAME`, `--every SEC` |
+
 ```bash
-./imgcat photo.jpg                     # floating tmux pane, top right. Returns at once; the picture stays
-./imgcat report.pdf --page 3           # one page, most of the window high. Run it again for another page
-./imgcat plan.hwp                      # HWP, Word, Excel, PowerPoint, ODF: converted to PDF first, then like a PDF
-./imgcat notes.md                      # text, code, archives, audio info: as text in a pager (mouse scrolls, q closes)
-./imgcat photo.jpg 40 --left           # 40 lines high, top left. --time 10: for 10 seconds
-./imgcat --close                       # or close the pane
-./vidcat clip.mp4                      # a video (imgcat hands videos and animated GIFs to vidcat). Ctrl-C or close the pane to stop
-./vidcat https://youtu.be/... --rows 24 --start 60
-./webcat                               # the page that bsk (browser-skill) is on, live. --scope NAME, --every SEC, --left; stop: ./webcat --close
+./imgcat ~/Downloads/*.png
+./vidcat https://youtu.be/... --start 60
+./pdfcat report.pdf && ./pdfcat next
+./webcat news.hada.io && ./webcat scroll
 ```
 
 Text opens in an ordinary floating pane, so any terminal shows it. Pictures and videos go to
@@ -168,15 +173,14 @@ looking at. The pane needs tmux 3.7 or later; it takes no keys, so Claude Code b
 tmux only provides the empty pane. The picture goes straight to each terminal's tty with the Kitty graphics protocol (`termpic.py`):
 PNG, or JPEG for browsers, which decode it by content. It is drawn in a pane of its own because pictures are tied to the text lines:
 over a scrolling pane they scroll away. When a terminal switches to another tmux window the picture is removed there and drawn again
-when it comes back. `imgcat --inline FILE` is the old way, in the text through tmux passthrough (`set -g allow-passthrough on`).
+when it comes back.
 
 Converted PDFs stay in `~/.cache/rtc-audio-term` (readable only by you) for 30 days, named by the content of the file: the next page opens
 at once, and a changed file is converted again. LibreOffice does office files, `rhwp` does HWP/HWPX.
 
-vidcat: mpv plays the sound on this machine (RTC-Speaker after `rtc-audio all`; it does not travel over ssh) and is the clock.
+vidcat: one ffmpeg plays the sound on this machine (RTC-Speaker after `rtc-audio all`; it does not travel over ssh) and makes the pictures.
 Browsers get 12 JPEG frames a second (0.2-0.45 MB/s each), kitty and ghostty 8 PNG frames (about 1-3 MB/s each); a slow terminal
-skips frames. On a slow ssh link this also slows down typing: leave that terminal out or lower `--fps`. mpv's own `--vo=kitty` sends
-raw RGB, too much for a browser or ssh.
+skips frames. On a slow ssh link this also slows down typing: leave that terminal out or lower `--fps`.
 
 webcat: one screenshot a second, sent only when the page has changed. Pages whose address looks like login or payment are not captured;
 the pane turns grey. Names and addresses on other pages do show. Browser commands take about twice as long meanwhile (0.2 to 0.4 s).

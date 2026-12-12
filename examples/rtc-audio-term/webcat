@@ -1,41 +1,39 @@
-#!/usr/bin/env python3
-"""webcat: watch what bsk (browser-skill) does in Chrome, live in a floating tmux pane.
+#!/usr/bin/env -S python3 -B
+"""webcat: watch Chrome live in a floating tmux pane, through bsk (browser-skill).
 
-  webcat [--scope NAME | --session ID] [--every SEC] [--rows N] [--left] [--split] [--browser] [--all]
-  webcat --close
+  webcat [open] URL            open a page in a window of its own; that window closes with the pane
+  webcat                       watch what bsk is doing: the newest session, or --scope NAME
+  webcat list                  the links and buttons on the page, numbered
+  webcat click N|TEXT          click one: its number in `list`, or a part of its name
+  webcat scroll [down|up|top|bottom] [TIMES]
+  webcat back                  the page before
+  webcat close                 close it
+  webcat help                  this text
 
-Without --scope it follows the newest bsk session, and waits while there is none. It takes a screenshot every second (--every) and sends
-it only when the page has changed. On login and payment pages nothing is captured: the pane turns grey, so no name or password gets into the
-terminal. Close the pane, press Ctrl-C or run `webcat --close` to stop. Needs bsk and ImageMagick; exits 3 if no terminal can show pictures.
+It is your own Chrome, with your logins. A picture a second, sent only when the page has changed; a page that stays the same is looked
+at every three seconds. On login and payment pages nothing is captured: the pane turns grey. Sound comes from Chrome.
+Needs bsk and ImageMagick. Exits 3 if no attached terminal can show pictures.
 """
-import argparse, hashlib, json, os, re, signal, subprocess, sys, tempfile, time
+import hashlib, json, os, re, sys, tempfile, time
 from urllib.parse import urlsplit
-
-sys.dont_write_bytecode = True
-sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
-from termpic import Pane, Screen, targets, tmux
+from termpic import background, cli, die, panes, run, start, Show
 
 # 아이디, 비밀번호, 카드번호를 넣는 화면은 찍지 않는다
 PRIVATE = re.compile(r"log-?in|sign-?in|signup|auth|passport|/ap/|sso|password|passwd|account|checkout|payment|/pay(/|$)|order/?form", re.I)
 
 
-def bsk(*a, t=20):
-    try:
-        p = subprocess.run(["bsk", *a, "--json"], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=t)
-        return json.loads(p.stdout) if p.returncode == 0 else None
-    except (OSError, ValueError, subprocess.TimeoutExpired): return None
-
-
-def session(o):
-    if o.session: return o.session
-    l = bsk("session", "list") or []
-    return max(l, key=lambda s: s.get("created_at_ms") or 0)["session_id"] if l else None
+def bsk(*a):
+    """(실패한 이유, 결과)"""
+    p = run("bsk", *a, "--json")
+    try: d = json.loads(p.stdout or p.stderr or "{}")
+    except ValueError: d = {}
+    return ("", d) if p.returncode == 0 else (d.get("message") or "bsk failed", {})
 
 
 def page(sid):
-    """지금 탭의 주소. 모르면 빈 글: 그때는 찍지 않는다."""
-    t = (bsk("tab", "list", "--session", sid, "--scope", "agent") or {}).get("tabs") or []
-    return next((x.get("url") or "" for x in t if x.get("active")), t[0].get("url") or "" if t else "")
+    """지금 탭의 주소. 모르면 빈 글."""
+    t = bsk("tab", "list", "--session", sid, "--scope", "agent")[1].get("tabs") or [{}]
+    return next((x for x in t if x.get("active")), t[0]).get("url") or ""
 
 
 def private(url):
@@ -43,73 +41,69 @@ def private(url):
     u = urlsplit(url); return not url or bool(PRIVATE.search((u.hostname or "") + u.path + "#" + u.fragment))
 
 
-def shrink(png, kind):
-    form = ["-resize", "960x", "-quality", "70", "jpg:-"] if kind == "jpg" else ["-resize", "720x", "-colors", "128", "png:-"]
-    return subprocess.run(["magick", png, "-gravity", "North", "-crop", "%[fx:w]x%[fx:min(h,w*0.66)]+0+0", "+repage", *form], capture_output=True).stdout
+def shot(sid, png):
+    """지금 화면의 윗부분. 로그인이나 결제 화면이면 빈 바이트: 찍는 사이에 그런 화면으로 바뀌었어도 버린다."""
+    if private(page(sid)) or run("bsk", "screenshot", "--session", sid, "--out", png, "--quiet").returncode or private(page(sid)): return b""
+    return open(png, "rb").read()
 
 
-def grey(kind):
-    return subprocess.run(["magick", "-size", "720x475", "xc:#333", "jpg:-" if kind == "jpg" else "png:-"], capture_output=True).stdout
-
-
-def close_all():
-    n = 0
-    for l in tmux("list-panes", "-a", "-F", "#{pane_id} #{@termpic}").splitlines():
-        if l.endswith(" web"): tmux("kill-pane", "-t", l.split()[0]); n += 1
-    return n
-
-
-def settle(pane):
-    """그림이나 영상 칸과 겹치면 빈자리로 옮긴다: 왼쪽 위, 오른쪽 아래, 왼쪽 아래 순서. 빈자리가 없으면 그대로 둔다."""
-    box = {}
-    for l in tmux("list-panes", "-t", pane.id, "-F", "#{pane_id} #{pane_left} #{pane_top} #{pane_width} #{pane_height} #{window_width} #{window_height} #{@termpic}").splitlines():
-        f = l.split()
-        if len(f) == 8: box[f[0]] = list(map(int, f[1:7]))
-    if pane.id not in box: return
-    x, y, w, h, W, H = box.pop(pane.id)
-    free = lambda x, y: all(x + w + 1 < b[0] or b[0] + b[2] + 1 < x or y + h + 1 < b[1] or b[1] + b[3] + 1 < y for b in box.values())
-    if free(x, y): return
-    for nx, ny in ((2, 2), (W - w - 2, H - h - 2), (2, H - h - 2)):
-        if ny > 0 and free(nx, ny): tmux("move-pane", "-t", pane.id, "-X", str(nx - 1), "-Y", str(ny - 1)); return
+# ── 보고 있는 화면 조작: 이름은 bsk 와 같다 ──
+def act(what, *a):
+    sid, _, first = (next(iter(panes().values()), "") or die("nothing is being watched; start with: webcat open URL")).partition(" ")
+    def sync(*how):
+        for _ in range(6):      # 앞의 일이 아직 안 끝났으면 잠깐 기다린다
+            why, d = bsk(*how, "sync", "--session", sid)
+            if not why: return d, ("--session", sid, "--context", d.get("context_id") or "")
+            time.sleep(1)
+        die(why)
+    d, on = sync(); url = page(sid); done = what
+    if what in ("list", "click"):
+        if private(url): die("this looks like a login or payment page; do it in the browser")
+        l = list({n.strip(): (r, k, n.strip()) for r, k, n in reversed(re.findall(r'(@e\d+) (link|button|tab) "([^"]+)"', d.get("vom") or ""))}.values())[::-1]      # 같은 이름은 처음 것만
+    if what == "list": print("\n".join("%3d  %s%s" % (i, n[:100], "" if k == "link" else "  [%s]" % k) for i, (_, k, n) in enumerate(l, 1))); return
+    if what == "click":
+        w = " ".join(a) or die("click what? A number from `webcat list`, or a part of the name")
+        hit = [l[int(w) - 1]] if w.isdigit() and 0 < int(w) <= len(l) else [x for x in l if x[2].lower() == w.lower()] or [x for x in l if w.lower() in x[2].lower()]
+        if len(hit) != 1: die("%s %r%s" % ("%d things match" % len(hit) if hit else "nothing is called", w, "".join("\n     " + x[2][:100] for x in hit[:8])))
+        why, _ = bsk("click", hit[0][0], *on); done = "clicked " + hit[0][2][:100]
+    if what == "scroll":
+        way = next((x for x in a if x in ("down", "up", "top", "bottom")), "down"); n = next((int(x) for x in a if x.isdigit()), 1); done = "scrolled " + way
+        for sel in ("main", "[role=main]", "ytd-app", "#app", "#root", "#content", "article", "table", "body > div"):      # 늘 바뀌는 화면에서는 대상이 있는 스크롤만 된다
+            why, _ = bsk("wheel", "--selector", sel, "--delta-y", str({"down": 900 * n, "up": -900 * n, "top": -10 ** 6, "bottom": 10 ** 6}[way]), *on)
+            if not why: break
+            on = sync()[1]
+    if what == "back":
+        if url == first: die("this is the first page")      # 더 뒤로 가면 빈 화면이 된다
+        for _ in range(4):      # 화면이 계속 바뀌면 거절되므로 몇 번 해 본다
+            d, on = sync("cooperate"); why, _ = bsk("navigate-back", *on, "--observation", d.get("observation_id") or ""); done = "went back"
+            if not why: break
+    if why: die(why)
+    print("webcat: " + done)
 
 
 def main():
-    a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    a.add_argument("--scope"); a.add_argument("--session"); a.add_argument("--every", type=float, default=1); a.add_argument("--rows", type=int, default=20)
-    a.add_argument("--left", action="store_true"); a.add_argument("--split", action="store_true"); a.add_argument("--all", action="store_true")
-    a.add_argument("--browser", action="store_true"); a.add_argument("--to", action="append", default=[], metavar="TTY"); a.add_argument("--close", action="store_true")
-    o = a.parse_args()
-    if o.close: print("webcat: closed %d" % close_all()); return
-    to, _ = targets(o.all, o.to, o.browser)
-    if not to: print("webcat: no attached terminal can show pictures (kitty, ghostty or an rtc-audio-term browser)", file=sys.stderr); sys.exit(3)
-    def quit(*_): raise KeyboardInterrupt
-    for g in (signal.SIGTERM, signal.SIGHUP): signal.signal(g, quit)
-    if o.scope: o.session = (bsk("sync", "--scope", o.scope) or {}).get("session_id") or sys.exit("webcat: no bsk session in scope " + o.scope)
-    close_all(); aspect = 1 / 0.66; pane = Pane(o.rows, [t for t, _ in to], aspect, o.split, o.left, "web")
-    if not o.split: settle(pane)
-    scr = [Screen(t, k, o.rows, aspect, o.left, pane) for t, k in to]
-    for s in scr: s.start()
-    d = tempfile.mkdtemp(prefix="webcat-"); png = d + "/s.png"; last, at, shots, sent, spent = None, {}, 0, 0, 0.0; pics = {}
+    if sys.argv[1:] and sys.argv[1] in ("list", "click", "scroll", "back"): return act(*sys.argv[1:])
+    o = cli(20, ("url", dict(nargs="?", metavar="URL", help="the page to open; without it: what bsk is doing")), ("--scope", dict(metavar="NAME", help="watch this bsk scope")),
+            ("--session", dict(metavar="ID", help="watch this bsk session")), ("--every", dict(type=float, default=1, metavar="SEC", help="seconds between pictures (default: 1)")))
+    url = o.url and (o.url if "://" in o.url else "https://" + o.url)
+    if url and (urlsplit(url).scheme not in ("http", "https") or not urlsplit(url).hostname): die("only http and https pages")
+    background(o, "watching " + (o.url or "what bsk does")); mine = "webcat-%d" % os.getpid()      # 창마다 새 이름: 쓰던 창을 다시 열면 bsk 가 거절할 때가 있다
     try:
-        while pane.look():
-            t0 = time.monotonic(); sid = session(o); url = page(sid) if sid else ""; now = last
-            if not sid: now = "none"
-            elif private(url): now = "private"
-            elif subprocess.run(["bsk", "screenshot", "--session", sid, "--out", png, "--quiet"], stdin=subprocess.DEVNULL, capture_output=True, timeout=30).returncode == 0:
-                shots += 1; now = "private" if private(page(sid)) else hashlib.md5(open(png, "rb").read()).hexdigest()      # 찍는 사이에 로그인 화면으로 바뀌었으면 버린다
-            if now != last:
-                last = now; pics = {k: grey(k) if now in ("none", "private") else shrink(png, k) for k in {s.kind for s in scr}}; at = {}; sent += 1
-            for s in scr:      # 칸이 옮겨졌거나, 브라우저 터미널이 그림을 지웠을 수 있으면 다시 그린다
-                w = s.at()
-                if w and pics and (w != at.get(s, (0,))[0] or s.kind == "jpg" and time.monotonic() - at[s][1] > 5): at[s] = (w, time.monotonic()); s.put(pics[s.kind])
-            spent += time.monotonic() - t0; time.sleep(max(0.2, o.every - (time.monotonic() - t0)))
-    except KeyboardInterrupt: pass
+        if url:
+            if why := bsk("open", url, "--scope", mine)[0]: die("could not open %s: %s" % (url, why))
+            o.scope = mine
+        if o.scope: o.session = bsk("sync", "--scope", o.scope)[1].get("session_id") or die("no bsk session in scope " + o.scope)
+        with Show(o, 1 / 0.66) as s, tempfile.TemporaryDirectory(prefix="webcat-") as d:
+            sid, last, calm = None, None, 0
+            while s.tick():
+                t = time.monotonic(); l = [] if o.session else bsk("session", "list")[1] or []; now = o.session or (max(l, key=lambda x: x.get("created_at_ms") or 0)["session_id"] if l else "")
+                if now != sid: sid = now; s.pane.note("%s %s" % (sid, page(sid)) if sid else "")
+                png = shot(sid, d + "/s.png") if sid else b""; key = hashlib.md5(png).digest(); calm = calm + 1 if key == last else 0
+                if key != last:
+                    last = key; s.put(run("magick", *(["png:-", "-gravity", "North", "-crop", "%[fx:w]x%[fx:min(h,w*0.66)]+0+0", "+repage", "-alpha", "off"] if png else ["-size", "72x48", "xc:#333"]), "png24:-", data=png).stdout, light=True)
+                else: time.sleep(max(0.2, t + o.every * (3 if calm > 4 and png else 1) - time.monotonic()))      # 다섯 번 그대로면 쉬엄쉬엄 찍는다
     finally:
-        for s in scr: s.halt()
-        for s in scr: s.close()
-        pane.close()
-        for f in os.listdir(d): os.unlink(os.path.join(d, f))
-        os.rmdir(d); print("webcat: %d shots, %d sent, %.1f MB, busy %.1f s" % (shots, sent, sum(s.sent for s in scr) / 1e6, spent))
+        if url: bsk("close", "--scope", mine)
 
 
-if __name__ == "__main__": main()
+start(main)

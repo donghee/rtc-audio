@@ -1,27 +1,16 @@
-#!/usr/bin/env python3
-"""vidcat: play a video in every terminal attached to tmux, with the Kitty graphics protocol.
+#!/usr/bin/env -S python3 -B
+"""vidcat: play videos in a floating tmux pane, with sound.
 
-  vidcat FILE|URL [--rows N] [--fps N] [--start SEC] [--mute] [--left] [--split | --over] [--all | --browser | --to TTY ...]
+  vidcat [open] FILE|URL ...   play them, one after the other. A URL is fetched first with yt-dlp (480p at most; live streams when they end)
+  vidcat close                 stop
+  vidcat help                  this text
 
-mpv plays the sound on this machine's default output (RTC-Speaker after `rtc-audio all`; it does not travel over ssh) and is
-the clock. ffmpeg turns the picture into small frames that go straight to each terminal's tty (tmux does not pass them on):
-  rtc-audio-term browsers (xterm.js)     JPEG, 12 frames/s, about 0.2-0.45 MB/s each
-  kitty and ghostty, also over ssh       PNG, 480 px wide, 8 frames/s (--fps caps it), about 1-3 MB/s each
-A slow terminal skips frames and does not hold up the others. Terminals without a key press for an hour are left out (they show
-an empty pane); --all includes them, --to /dev/pts/N (repeatable) picks some. Other terminals cannot show pictures.
-
-The picture gets its own floating tmux pane (tmux 3.7+) in the top right corner (--left: top left), so scrolling text does not
-move it and the pane below keeps the keyboard. It closes at the end; closing it stops the video.
---split: a normal pane across the top instead. --over: no pane, straight over the text; there the picture is tied to the text
-lines and jumps up for a moment whenever the text scrolls.
-Ctrl-C stops it. A URL is fetched first with yt-dlp (480p at most). Exits 3 if no terminal can show it. Needs mpv and ffmpeg.
-mpv's own `--vo=kitty` sends raw RGB, too much for a browser or ssh.
+The sound comes out of this machine's default output (RTC-Speaker after `rtc-audio all`); it does not travel over ssh. rtc-audio-term
+browsers get 12 JPEG pictures a second (about 0.2-0.45 MB/s), kitty and ghostty 8 PNG pictures (1-3 MB/s). A slow terminal skips some.
+Closing the pane stops the video, and the ones after it. Needs ffmpeg with PulseAudio output. Exits 3 if no attached terminal can show pictures.
 """
-import argparse, json, os, shutil, signal, socket, subprocess, sys, tempfile, threading, time
-
-sys.dont_write_bytecode = True
-sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
-from termpic import Pane, Screen, targets
+import json, os, subprocess, tempfile, threading, time
+from termpic import background, cli, die, run, start, Show
 
 
 def fetch(url, d):
@@ -32,112 +21,53 @@ def fetch(url, d):
         subprocess.run(["yt-dlp", "-q", "--no-warnings", "--no-playlist", "-f", fmt, *extra, "-o", d + "/v.%(ext)s", "--", url], stderr=subprocess.DEVNULL)
         got = [f for f in os.listdir(d) if f.startswith("v.") and not f.endswith((".part", ".ytdl"))]
         if len(got) == 1: return os.path.join(d, got[0])
-    sys.exit("vidcat: could not fetch " + url)
+    die("could not fetch " + url)
 
 
-class Mpv:
-    """소리와 시계. 소리가 없는 영상은 그림을 버리면서 시간만 잰다(--vo=null)."""
-    def __init__(self, path, d, start, mute, sound):
-        sock = d + "/mpv"
-        self.p = subprocess.Popen(["mpv", *(["--no-video"] if sound else ["--vo=null"]), "--really-quiet", "--no-terminal", "--keep-open=no", "--input-ipc-server=" + sock,
-                                   "--start=%g" % start, "--mute=" + ("yes" if mute else "no"), "--", path])
-        self.s = socket.socket(socket.AF_UNIX)
-        for _ in range(100):
-            try: self.s.connect(sock); break
-            except OSError: time.sleep(0.05)
-        self.f = self.s.makefile("r"); self.lock = threading.Lock()
+# 터미널 종류마다: ffmpeg 이 만드는 그림의 폭, 가장 빠른 장 수, 형식, 한 장의 끝 표시(압축된 내용 안에는 나오지 않는다)
+FORM = {"jpg": (640, 30, ["-c:v", "mjpeg", "-q:v", "7"], b"\xff\xd9"), "png": (480, 8, ["-c:v", "png", "-pix_fmt", "rgb24", "-compression_level", "4", "-pred", "mixed"], b"IEND\xaeB`\x82")}
 
-    def time(self):
-        """지금 재생 위치(초). 아직이면 None, 끝났으면 EOFError."""
-        if self.p.poll() is not None: raise EOFError
-        with self.lock: return self.ask()
 
-    def ask(self):
+def feed(pipe, end, screens):
+    """이어져 나오는 그림을 한 장씩 잘라 터미널에 준다. 느린 터미널은 밀린 장면을 버린다."""
+    buf = b""
+    while chunk := os.read(pipe, 1 << 18):
+        *pics, buf = (buf + chunk).split(end)
+        for s in screens if pics else []: s.put(pics[-1] + end)
+    os.close(pipe)
+
+
+def play(o, src, d):
+    """한 편. 끝까지 보았으면 True, 칸을 닫았으면 False. 소리와 그림을 ffmpeg 하나가 제 속도로(-re) 내보내서 서로 어긋나지 않는다."""
+    path = fetch(src, d) if "://" in src else os.path.abspath(src)
+    v = json.loads(run("ffprobe", "-v", "error", "-show_entries", "stream=codec_type,width,height", "-of", "json", path).stdout or "{}").get("streams", [])
+    pic = next((x for x in v if x["codec_type"] == "video"), None) or die("no picture in " + src)
+    with Show(o, pic["width"] / pic["height"]) as s:
+        out, pipes = [], []
+        for k in {x.kind for x in s.screens}:
+            width, most, form, end = FORM[k]; r, w = os.pipe(); pipes.append(w)
+            out += ["-map", "0:v:0", "-vf", "fps=%g,scale=min(%d\\,iw):-2" % (min(o.fps, most), width), *form, "-f", "image2pipe", "pipe:%d" % w]
+            threading.Thread(target=feed, args=(r, end, [x for x in s.screens if x.kind == k]), daemon=True).start()
+        if not o.mute and any(x["codec_type"] == "audio" for x in v): out += ["-map", "0:a:0", "-f", "pulse", "-name", "vidcat", "-buffer_duration", "200", "vidcat"]
+        p = subprocess.Popen(["ffmpeg", "-v", "fatal", "-re", "-ss", "%g" % o.start, "-i", path, *out], stdin=subprocess.DEVNULL, pass_fds=pipes)
+        for w in pipes: os.close(w)
         try:
-            self.s.sendall(b'{"command":["get_property","time-pos"],"request_id":1}\n')
-            while line := self.f.readline():
-                m = json.loads(line)
-                if m.get("request_id") == 1: return m.get("data")
-        except (OSError, ValueError): pass
-        raise EOFError
-
-
-class Feed(threading.Thread):
-    """한 형식의 장면을 만들어 mpv 시계에 맞춰 그 형식을 쓰는 터미널들에 나눠 준다."""
-    FORM = {"jpg": (640, ["-c:v", "mjpeg", "-q:v", "7"], b"\xff\xd9"),          # 끝 표시는 압축된 내용 안에 나오지 않는다
-            "png": (480, ["-c:v", "png", "-pix_fmt", "rgb24", "-compression_level", "4", "-pred", "mixed"], b"IEND\xaeB`\x82")}
-
-    def __init__(self, kind, path, start, fps, mpv, scr):
-        super().__init__(daemon=True)
-        width, codec, self.end = self.FORM[kind]
-        self.kind, self.start_at, self.fps, self.mpv, self.scr, self.shown, self.late = kind, start, fps, mpv, scr, 0, 0
-        self.ff = subprocess.Popen(["ffmpeg", "-v", "fatal", "-ss", "%g" % start, "-i", path, "-an", "-vf", "fps=%g,scale=min(%d\\,iw):-2" % (fps, width),
-                                    *codec, "-f", "image2pipe", "-"], stdout=subprocess.PIPE, stdin=subprocess.DEVNULL)
-
-    def frames(self):
-        buf = b""
-        while chunk := self.ff.stdout.read1(1 << 18):
-            buf += chunk
-            while (e := buf.find(self.end)) >= 0:
-                yield buf[:e + len(self.end)]; buf = buf[e + len(self.end):]
-
-    def run(self):
-        try:
-            for i, pic in enumerate(self.frames()):
-                at = self.start_at + i / self.fps
-                while (now := self.mpv.time()) is None or now < at - 0.01: time.sleep(0.01)     # 일시정지하면 여기서 같이 멈춘다
-                if now > at + 1.5 / self.fps: self.late += 1; continue
-                for s in self.scr: s.put(pic)
-                self.shown += 1
-        except (EOFError, OSError, ValueError):
-            pass
+            while p.poll() is None:
+                if not s.tick(): return False
+                time.sleep(0.5)
+            return True
+        finally: p.kill(); p.wait()
 
 
 def main():
-    a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    a.add_argument("src"); a.add_argument("--rows", type=int, default=16); a.add_argument("--fps", type=float, default=12)
-    a.add_argument("--split", action="store_true"); a.add_argument("--over", action="store_true"); a.add_argument("--all", action="store_true"); a.add_argument("--browser", action="store_true"); a.add_argument("--to", action="append", default=[], metavar="TTY"); a.add_argument("--left", action="store_true"); a.add_argument("--start", type=float, default=0); a.add_argument("--mute", action="store_true")
-    o = a.parse_args()
-    to, idle = targets(o.all, o.to, o.browser)
-    if not to: print("vidcat: no attached terminal can show pictures (kitty, ghostty or an rtc-audio-term browser)", file=sys.stderr); sys.exit(3)
-    ttys = [t for t, _ in to]
-    stopping = []
-    def stop(*_):       # 처음 한 번만 멈춘다. 치우는 동안 또 와도 그림과 재생기가 남지 않게
-        if not stopping: stopping.append(1); raise KeyboardInterrupt
-    for g in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP): signal.signal(g, stop)
-    d = tempfile.mkdtemp(prefix="vidcat-"); mpv = pane = None; scr = []; feeds = []
-    try:
-        path = fetch(o.src, d) if "://" in o.src else os.path.abspath(o.src)
-        v = json.loads(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=codec_type,width,height", "-of", "json", path],
-                                      capture_output=True, text=True).stdout or "{}").get("streams", [])
-        sound = any(x["codec_type"] == "audio" for x in v); v = [x for x in v if x["codec_type"] == "video"]
-        if not v: sys.exit("vidcat: no picture in " + path)
-        aspect = v[0]["width"] / v[0]["height"]
-        pane = None if o.over else Pane(o.rows, ttys, aspect, o.split, o.left)
-        scr = [Screen(t, k, o.rows, aspect, o.left, pane) for t, k in to]
-        for s in scr: s.start()
-        mpv = Mpv(path, d, o.start, o.mute, sound)
-        feeds = [Feed(k, path, o.start, o.fps if k == "jpg" else min(o.fps, 8), mpv, [s for s in scr if s.kind == k]) for k in sorted({k for _, k in to})]
-        for f in feeds: f.start()
-        while mpv.p.poll() is None:         # 창 크기나 보고 있는 창이 바뀌었는지 살핀다. 영상 칸을 닫으면 소리까지 끝낸다
-            if pane and not pane.look(): break
-            time.sleep(0.5)
-    except (KeyboardInterrupt, EOFError):
-        pass
-    finally:
-        stopping.append(1)
-        if mpv and mpv.p.poll() is None: mpv.p.terminate()
-        for f in feeds: f.ff.kill(); f.ff.wait()        # 파이프가 막혀 있으면 terminate 로 안 끝난다
-        if mpv: mpv.p.wait()
-        for s in scr: s.halt()
-        for s in scr: s.close()
-        if pane: pane.close()
-        shutil.rmtree(d, ignore_errors=True)
-        for f in feeds:
-            print("vidcat: %s %d frames, %d late | " % (f.kind, f.shown, f.late)
-                  + ", ".join("%s %d (%.1f MB)" % (s.tty.replace("/dev/", ""), s.n, s.sent / 1e6) for s in f.scr))
-        if idle: print("vidcat: %d idle terminal(s) left out (--all)" % idle)
+    o = cli(16, ("src", dict(nargs="*", metavar="FILE|URL", help="videos, played one after the other")), ("--start", dict(type=float, default=0, metavar="SEC", help="start at this second")),
+            ("--fps", dict(type=float, default=12, metavar="N", help="pictures a second (default: 12; kitty and ghostty at most 8)")), ("--mute", dict(action="store_true", help="no sound")))
+    if not o.src: die("FILE or URL is missing; see: vidcat help", 2)
+    if gone := [f for f in o.src if "://" not in f and not os.path.isfile(f)]: die("no such file: " + ", ".join(gone[:5]))
+    background(o, "playing " + (os.path.basename(o.src[0]) if len(o.src) == 1 else "%d files" % len(o.src)), alone=False)
+    for src in o.src:
+        with tempfile.TemporaryDirectory(prefix="vidcat-") as d:
+            if not play(o, src, d): break
 
 
-if __name__ == "__main__":
-    main()
+start(main)

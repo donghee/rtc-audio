@@ -115,12 +115,11 @@ If the IP or hostname changes, run `rtc-audio cert -f` and install the new CA on
   for secrets). `start` replaces the current page and re-points the 070 number, so ask first. `stop` goes back to the plain server.
 - Pictures from the file-preview tool don't show well in the rtc-audio-term browser terminal. When the user says
   "브라우저로" (or otherwise asks for the browser or the terminal), show it with `examples/rtc-audio-term/imgcat <file> [rows]`.
-  It takes any file: pictures, PDF, HWP, Word, Excel, PowerPoint (one page, `--page N`; it prints the page count), text, Markdown and code
-  (in a pager), archives, videos. It opens a floating tmux pane on every attached terminal that can draw it (rtc-audio-term
-  browsers, kitty, ghostty; `--browser` for browsers only; exits 3 if there is none). It returns at once and stays until
-  `imgcat --close`; add `--time SEC` if it should go away by itself. Videos: `vidcat <file|url>` plays until the end, with sound on the
-  default output. The page bsk (browser-skill) is on: `webcat` shows it live, one picture a second;
-  login and payment pages stay grey. It slows bsk down, so run `webcat --close` before delicate browser work. Run them from
+  All four tools there have the same shape: `X [open] WHAT`, `X close`, `X help`; they return at once. `imgcat` pictures (several at
+  once), text; `pdfcat` documents, then `pdfcat next`, `prev`, `page N`; `vidcat` videos and URLs, with sound;
+  `webcat` Chrome live through bsk, then `webcat list`, `click`, `scroll`, `back`. They open a floating tmux pane on every attached
+  terminal that can draw it (rtc-audio-term browsers, kitty, ghostty; exits 3 if there is none). webcat leaves login and payment
+  pages grey and slows bsk down, so run `webcat close` before delicate browser work. Run them from
   the Claude pane. Otherwise use file-preview. An attached terminal does not mean the user is looking
   at it, so don't decide from that.
 

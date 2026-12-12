@@ -1,0 +1,69 @@
+#!/usr/bin/env -S python3 -B
+"""pdfcat: read a document in a floating tmux pane, page by page.
+
+  pdfcat [open] FILE           PDF, HWP/HWPX, Word, Excel, PowerPoint, ODF
+  pdfcat next [N]              the next page (N pages on)
+  pdfcat prev [N]              the previous page
+  pdfcat page [N|first|last]   go to that page; without one: say which page it is
+  pdfcat close                 close it
+  pdfcat help                  this text
+
+Needs ImageMagick and pdftoppm; LibreOffice for office files, `rhwp` for HWP. Converted documents are kept in
+~/.cache/rtc-audio-term for 30 days. Exits 3 if no attached terminal can show pictures.
+"""
+import functools, hashlib, os, re, sys, tempfile, threading, time
+from termpic import background, cli, die, DOCS, panes, run, size, start, tmux, Show
+
+CACHE = os.path.expanduser("~/.cache/rtc-audio-term")
+
+
+def to_pdf(path):
+    """문서를 PDF 로 바꾼다. 내용이 같으면 전에 바꾼 것을 쓴다."""
+    ext = os.path.splitext(path)[1].lower()
+    if open(path, "rb").read(5) == b"%PDF-": return path
+    if ext not in DOCS: die("not a document: %s (pictures: imgcat, videos: vidcat)" % os.path.basename(path))
+    os.makedirs(CACHE, mode=0o700, exist_ok=True)
+    for f in os.scandir(CACHE):
+        if f.name.endswith(".pdf") and f.stat().st_mtime < time.time() - 30 * 86400: os.unlink(f.path)
+    with open(path, "rb") as f: out = os.path.join(CACHE, hashlib.file_digest(f, "sha256").hexdigest() + ".pdf")
+    if os.path.exists(out): os.utime(out); return out
+    with tempfile.TemporaryDirectory(dir=CACHE) as d:
+        if ext in (".hwp", ".hwpx"): run("rhwp", "export-pdf", path, "-o", d + "/a.pdf")
+        else:       # 프로필을 따로 써야 LibreOffice 창이 열려 있어도 바뀐다
+            run("libreoffice", "-env:UserInstallation=file://" + os.path.join(CACHE, "libreoffice"), "--headless", "--convert-to", "pdf", "--outdir", d, path)
+        got = [f.path for f in os.scandir(d) if f.name.endswith(".pdf")]
+        if not got: die("could not convert %s to PDF" % os.path.basename(path))
+        os.replace(got[0], out)
+    return out
+
+
+def turn(how, n="1"):
+    """열려 있는 칸에 쪽을 적어 둔다. 보여 주는 쪽이 읽어 간다."""
+    pane, state = next(iter(panes().items()), None) or die("nothing is open; start with: pdfcat open FILE"); now, total = map(int, state.split())
+    if not (n.isdigit() or how == "page" and n in ("first", "last")): die("not a page number: " + n)
+    to = {"next": lambda: now + int(n), "prev": lambda: now - int(n), "page": lambda: {"first": 1, "last": total}.get(n) or int(n)}[how](); to = max(1, min(total, to))
+    tmux("set-option", "-p", "-t", pane, "@cat", "%d %d" % (to, total)); print("pdfcat: page %d of %d" % (to, total))
+
+
+def main():
+    a = sys.argv[1:]
+    if a == ["page"]: print("pdfcat: page %s of %s" % tuple((next(iter(panes().values()), "") or die("nothing is open")).split())); return
+    if a and a[0] in ("next", "prev", "page"): return turn(*a[:2])
+    o = cli(None, ("file", dict(nargs="?", metavar="FILE", help="PDF, HWP, Word, Excel, PowerPoint or ODF")), ("--page", dict(type=int, default=1, metavar="N", help="start on page N")))
+    if not o.file: die("FILE is missing; see: pdfcat help", 2)
+    if not os.path.isfile(o.file): die("no such file: " + o.file)
+    name = os.path.basename(o.file); background(o, "showing %s; turn pages with: pdfcat next, pdfcat prev" % name); path = to_pdf(o.file)
+    total = int((re.search(rb"^Pages:\s+(\d+)", run("pdfinfo", path).stdout, re.M) or die("cannot read " + name))[1]); now = max(1, min(total, o.page))
+    page = functools.lru_cache(8)(lambda n: run("pdftoppm", "-png", "-r", "150", "-f", str(n), "-l", str(n), "-singlefile", path).stdout or die("cannot read page %d" % n))
+    w, h = size(page(now)); rows = int(tmux("display-message", "-p", "#{window_height}") or 40) - 6; shown = 0
+    with Show(o, w / h, rows) as s:
+        s.pane.note("%d %d" % (now, total))
+        while s.tick():
+            now = int((panes().get(s.pane.id) or str(now)).split()[0])
+            if now != shown:
+                shown = now; s.put(page(now)); tmux("select-pane", "-t", s.pane.id, "-T", "%s  %d/%d" % (name, now, total))
+                if now < total: threading.Thread(target=page, args=(now + 1,), daemon=True).start()      # 다음 쪽은 미리 만든다
+            else: time.sleep(0.2)
+
+
+start(main)

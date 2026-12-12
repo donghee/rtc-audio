@@ -49,6 +49,25 @@ async def main():
                 return False
     refused = all([await asyncio.wait_for(rejected(From="01099999999"), 5), await asyncio.wait_for(rejected(), 5),
                    await asyncio.wait_for(rejected(From=OWNER, CallerIdRestricted="true"), 5)])
+    # 거는 전화: 일회용 값을 아는 연결만, 한 번만 받는다
+    import urllib.error, urllib.request
+    def voiceml(once):
+        try: return urllib.request.urlopen(f"http://127.0.0.1:{server.PORT}/stream?call={once}&CallId=CA1", timeout=5).read().decode()
+        except urllib.error.HTTPError as e: return e.code
+    async def dialed(once):
+        """"token": 문 앞에서 거절, False: 끊김, True: 이어짐"""
+        try:
+            async with connect(f"ws://127.0.0.1:{server.PORT}/stream") as ws:
+                await ws.send(json.dumps({"event": "start", "start": {"customParameters": {"once": once, "From": OWNER}}}))
+                return "media" in await ws.recv()
+        except Exception as e: return "token" if "401" in str(e) else False
+    dial = {"걸지 않았으면 토큰 없는 연결을 거절한다": await dialed("x") == "token" and await asyncio.to_thread(voiceml, "x") == 404}
+    once = auth.new_outgoing(30)
+    dial["다른 값은 거절한다"] = await dialed("x") is False and await asyncio.to_thread(voiceml, "x") == 404
+    dial["건 전화에 연결 방법을 알려 준다"] = once in str(await asyncio.to_thread(voiceml, once))
+    dial["건 전화를 받으면 이어진다"] = await dialed(once) is True
+    dial["같은 값은 두 번 못 쓴다"] = await dialed(once) == "token"
+    await asyncio.sleep(1)      # 앞 통화가 정리되기를 기다린다
     msgs, got, pend = [], bytearray(), []
     async with connect(f"ws://127.0.0.1:{server.PORT}/stream",
                        additional_headers={"Authorization": "Bearer " + auth.token()}) as ws:
@@ -94,7 +113,7 @@ async def main():
         mic = await record()
         await asyncio.sleep(1); secs = time.monotonic() - t0
         out = [server.ULAW[b] for b in got]
-        res = {"다른 번호와 번호 숨김은 끊는다": refused,
+        res = {**dial, "다른 번호와 번호 숨김은 끊는다": refused,
                "통화 시작 전에는 마이크로 안 간다": before < 20,
                "전화 → 마이크 (500Hz)": blocks(mic, 500)[0] > 6000,
                "전화 → 마이크가 끊기지 않는다": blocks(mic, 500)[1] < 0.05,

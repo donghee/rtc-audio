@@ -3,7 +3,7 @@
 # dependencies = ["websockets>=15", "edge-tts"]
 # ///
 """kat 전화(Stream WebSocket) <-> Claude Code 또는 rtc-audio 중계 서버. 사용법은 README.md."""
-import asyncio, base64, fcntl, hmac, io, json, logging, os, re, shutil, sys, time, urllib.request, uuid, wave
+import asyncio, base64, fcntl, hmac, io, json, logging, os, re, shutil, sys, time, urllib.parse, urllib.request, uuid, wave
 from array import array
 from pathlib import Path
 
@@ -387,7 +387,10 @@ class Call:
                 m = json.loads(raw); ev = m.get("event")
                 if ev == "start" and not started:
                     p = m["start"].get("customParameters", {})
-                    if auth.any_caller(): log.warning("아무 번호나 받는 중 (끄기: auth.py any off)")
+                    if getattr(self.ws, "outgoing", False):      # 토큰 없이 온 연결: 우리가 방금 건 전화여야 한다
+                        if not auth.is_outgoing(p.get("once", "")): log.warning("건 적이 없는 전화: 끊음"); return
+                        auth.end_outgoing(); log.info("건 전화를 상대가 받음")
+                    elif auth.any_caller(): log.warning("아무 번호나 받는 중 (끄기: auth.py any off)")
                     elif p.get("CallerIdRestricted") == "true" or not auth.is_owner(p.get("From", "")):
                         log.warning("허용되지 않은 발신 번호: 끊음"); return
                     started = True
@@ -433,9 +436,18 @@ def gate(conn, req):
     ip = req.headers.get(IP_HEADER)
     ok_ip = ip == KAT_IP or (LOCAL_TEST and ip is None)
     got = req.headers.get("Authorization", "").encode()
-    if req.path != "/stream":      # 401 과 구분해야 phone.sh 가 nginx 의 경로 실수를 알아챈다
-        log.warning("접속 거절: 경로가 /stream 이 아님 (%r, 접속한 곳=%s)", req.path.split("?")[0][:60], peer)
+    path, _, query = req.path.partition("?")
+    once = urllib.parse.parse_qs(query).get("call", [""])[0]
+    if path == "/stream" and once:      # 건 전화를 상대가 받았다 (call.py): kat 이 할 일을 물으러 왔다
+        if not ok_ip or not auth.is_outgoing(once): return conn.respond(404, "not found\n")
+        r = conn.respond(200, f'<Response><Connect><Stream url="{auth.url()}"><Parameter name="once" value="{once}"/></Stream></Connect></Response>')
+        del r.headers["Content-Type"]; r.headers["Content-Type"] = "text/xml; charset=utf-8"
+        return r
+    if path != "/stream":      # 401 과 구분해야 phone.sh 가 nginx 의 경로 실수를 알아챈다
+        log.warning("접속 거절: 경로가 /stream 이 아님 (%r, 접속한 곳=%s)", path[:60], peer)
         return conn.respond(404, "not found\n")
+    if ok_ip and not got and auth.outgoing():      # VoiceML 로 이은 연결에는 토큰이 없다. start 의 일회용 값으로 확인한다
+        conn.outgoing = True; return
     if not ok_ip or not hmac.compare_digest(got, b"Bearer " + auth.token().encode()):
         log.warning("접속 거절 (kat IP=%s, %s=%r, 접속한 곳=%s)", ok_ip, IP_HEADER, (ip or "")[:60], peer)
         return conn.respond(401, "unauthorized\n")

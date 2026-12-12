@@ -7,6 +7,7 @@
 #   rtc-audio local     원래 스피커·마이크로 되돌림
 #   rtc-audio term      /term 에 터미널 페이지를 켠다. 전화가 켜져 있으면 그대로 둔다
 #   rtc-audio phone     070 전화 서비스와 /phone 페이지를 켠다
+#   rtc-audio phone call 전화번호   070 번호로 전화를 건다 (허용한 번호로만, 통화료가 나온다)
 #                       둘 다 / 는 원래 페이지, /term 과 /phone 이 함께 열린다. 끄기: rtc-audio term|phone stop
 #   rtc-audio test      시험음 2초를 RTC-Speaker 로 재생
 #   rtc-audio cert      https(마이크)용 인증서를 만든다: 이 컴퓨터 이름·IP 로만 쓸 수 있게 제한한 CA + 서버 인증서.
@@ -70,8 +71,8 @@ case "$1" in
     [ -f "$PREV" ] && set_default sink "$(cat "$PREV")" && rm -f "$PREV"
     [ -f "$PREVSRC" ] && set_default source "$(cat "$PREVSRC")" && rm -f "$PREVSRC"
     echo "기본 출력: $(pactl get-default-sink) · 기본 입력: $(pactl get-default-source)" ;;
-  term|phone)   # 뒤에 stop·status·setup 이나 start 옵션을 붙일 수 있다. 없으면 start
-    M=$1; shift; case "$1" in start|stop|status|setup) ;; *) set -- start "$@" ;; esac
+  term|phone)   # 뒤에 stop·status·setup·call(phone 만) 이나 start 옵션을 붙일 수 있다. 없으면 start
+    M=$1; shift; case "$1" in start|stop|status|setup|call) ;; *) set -- start "$@" ;; esac
     X=$D/examples/rtc-audio-phone; export RTC_AUDIO_PAGES=$D/examples/rtc_audio_pages.py   # /, /term, /phone 을 한 서버에서
     [ "$1" = stop ] && exec "$X/rtc-audio-phone" stop          # 전화도 끄고 원래 페이지(/)만 남긴다
     [ "$1" = status ] && M=phone

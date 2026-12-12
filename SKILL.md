@@ -18,6 +18,7 @@ rtc-audio all      # make RTC-Speaker / RTC-Mic the default output and input (pr
 rtc-audio local    # restore the saved default output and input
 rtc-audio term     # /term: WebRTC button + tmux terminal (stop: rtc-audio term stop)
 rtc-audio phone    # answer the 070 number, /phone: call link + terminal (stop: rtc-audio phone stop)
+rtc-audio phone call <number>   # call out from the 070 number (allowed numbers only; costs money)
 rtc-audio test     # 2 s test tone on RTC-Speaker
 rtc-audio stop     # stop the server, remove the virtual devices, restore defaults
 rtc-audio cert     # one-time https certificate for the microphone page (see below)
@@ -31,6 +32,8 @@ home (http), then the 070 number if the phone is on. Do this every time, also wh
 `/` is the plain WebRTC page, `/term` the terminal, `/phone` the call page, all open at the same time. When a microphone or a call
 connects on any of them, `voice_tap.py` turns on Claude voice input and checks that it really started (log lines `voice-tap:`). `term` leaves a running phone
 alone; `phone` restarts it, which drops a call in progress (check `ss -Htn state established '( sport = :8792 )'` first).
+`rtc-audio phone call <number>` really rings someone's phone and costs money: run it only when the user asks for that call, and don't retry
+on your own (after a timeout the phone may be ringing already). It needs the phone service on.
 `stop` of either turns the phone off and leaves only `/`. There is no login: if the pages are reachable from outside through nginx,
 say so in one line.
 

@@ -1,5 +1,5 @@
 """본인 확인(발신 번호)과 설정. 비밀 값은 ~/.config/rtc-audio-phone (0600)."""
-import getpass, hmac, json, os, re, secrets, sys
+import getpass, hmac, json, os, re, secrets, sys, time
 from pathlib import Path
 
 DIR = Path(os.environ.get("RTC_AUDIO_PHONE_DIR", Path.home() / ".config/rtc-audio-phone"))
@@ -29,6 +29,26 @@ def any_caller():
 def is_owner(n):
     n = norm(n)
     return any([hmac.compare_digest(n, o) for o in owners()])
+
+def port(): return int(os.environ.get("RTC_AUDIO_PHONE_PORT") or 8792)
+
+def new_outgoing(sec):
+    """거는 전화(call.py) 하나에만 쓰는 값. 서버는 이 값을 아는 연결만 우리가 건 전화로 본다."""
+    once = secrets.token_urlsafe(32)
+    write(DIR / "outgoing", json.dumps({"once": once, "until": time.time() + sec}))
+    return once
+
+def outgoing():
+    """지금 걸고 있는 전화의 일회용 값. 없거나 시간이 지났으면 빈 글."""
+    try: d = json.loads((DIR / "outgoing").read_text())
+    except (OSError, ValueError): return ""
+    return d["once"] if time.time() < d["until"] else ""
+
+def is_outgoing(once):
+    now = outgoing()
+    return bool(now) and hmac.compare_digest(once.encode(), now.encode())
+
+def end_outgoing(): (DIR / "outgoing").unlink(missing_ok=True)
 
 def setup():
     if not (DIR / "stream_token").exists(): write(DIR / "stream_token", secrets.token_urlsafe(32))

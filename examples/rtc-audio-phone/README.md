@@ -25,6 +25,7 @@ browser (same network) ──▶ page: call link (tel:070…) + tmux terminal (/
 ./rtc-audio-phone setup     # once: public nginx address, your mobile number, kat account ID / API key / 070 number
 rtc-audio all               # Claude Code's voice input and TTS use RTC-Mic / RTC-Speaker (undo: rtc-audio local)
 ./rtc-audio-phone start     # run it in the Claude Code tmux pane; or pass a tmux target
+./rtc-audio-phone call 01012345678   # call out from the 070 number (allowed numbers only)
 ./rtc-audio-phone status
 ./rtc-audio-phone stop      # stop answering, back to the plain rtc-audio page
 ```
@@ -36,6 +37,15 @@ rtc-audio all               # Claude Code's voice input and TTS use RTC-Mic / RT
 `start` replaces the page that rtc-audio or rtc-audio-term was serving on :8790/:8791, and points the 070 number at your nginx address.
 Options: `--read-only` (terminal is view only, no voice tap), `--no-register` (don't touch the number; for testing),
 `--claude` (a separate, read-only Claude answers instead of the virtual devices; needs `OPENAI_API_KEY` and the `pickle` skill).
+
+### Calling out
+
+`call` rings one of the allowed numbers (`python3 auth.py owners`) from the 070 number; when it is answered, the call is the same as an
+incoming one: RTC-Mic, RTC-Speaker and the voice tap. It needs a running `start`, gives up after 30 s of ringing, and costs kat's
+outgoing rate. The API key needs permission to make calls.
+
+The person who answers talks to this machine, not to whoever is at the browser, so only allowed numbers can be called.
+kat fetches what to do from `/stream?call=<one-time value>` when the call is answered, so the nginx setup below is enough.
 
 ## nginx
 
@@ -118,6 +128,8 @@ talk to Claude on this machine and hear its sound. Turn it off with `any off` (a
 
 - **Call**: only kat's fixed IP with the right token reaches the relay, and only your
   mobile number and the numbers added with `owner-add` are accepted (hidden numbers are refused). Each added number has the same access as yours.
+- **Outgoing call**: its connection has no stream token. It is accepted only from kat's IP, only while `call` is ringing, and only with
+  a random value that works once.
 - **The caller ID is the only check on who is calling.** There is no code to enter, and caller IDs can be forged: someone
   who knows both numbers may get through. Keep the 070 number private and run `stop` when you don't need it.
 - **The caller can do whatever the app listening to RTC-Mic can do.** If that is Claude Code with broad

@@ -43,6 +43,9 @@ Open `/live` over https, tap the circle, and talk. It is the `/term` page with a
 - A result is told when neither side is speaking, and again if it got lost because you interrupted.
 
 How Gemini talks and what it hands over is written in [`prompt.md`](prompt.md). It is read again for every new conversation: edit it, then reconnect.
+What Claude Code in the pane should know about a call is `NOTE` in `live.py`. It is added once, to the first job of a conversation, and
+again for every new phone call, when a browser comes back after more than two minutes, and when the pane starts a new Claude conversation (`/clear`).
+The agent mode in it is the default; say another one on the call to change it for that conversation.
 The tools and the limits on phone calls are in `live.py`.
 
 Settings (`RTC_AUDIO_LIVE_…`): `MODEL` (the full API name, default `gemini-4-live`; see below), `VOICE` (`Kore`), `PROMPT` (another prompt file), `MIC_SINK`, `SPEAKER`.

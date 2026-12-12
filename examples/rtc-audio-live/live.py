@@ -37,6 +37,12 @@ log = logging.getLogger("live")      # 기록과 터미널에 넣는 글은 사�
 LABEL = {"나": "Me", "피클": "Pickle"}      # 기록에 적는 이름. rtc-audio-live status 가 이 줄을 뺀다
 
 PROMPT = Path(E("PROMPT", "") or Path(__file__).resolve().parent / "prompt.md")      # 라이브 모델에게 주는 말. 새 대화마다 다시 읽는다
+# 터미널의 Claude 에게 주는 말. 대화마다, 새 전화마다 첫 일에 한 번만 붙인다. 에이전트 모드는 여기 적힌 것이 기본이고, 통화에서 말로 바꿀 수 있다
+NOTE = " ".join(f"""Live call: from now on, [Call …] marks what the user says on a call.
+Answer short and speakable, in the language of the job. Never put secrets in the answer: it is read aloud by another model.
+Show evidence of changes here.
+The words went through speech recognition: if a job looks garbled, or deletes, sends or pays something, ask back first.
+Agents: {parallel.SHOW} unless the user chose otherwise.""".split())
 
 TOOLS = [{"function_declarations": [
     {"name": "ask_claude", "behavior": "NON_BLOCKING",
@@ -102,7 +108,14 @@ def answer(sid, mark):
 
 class Claude:
     """일을 입력하고 답을 읽어 온다. 일하는 중에도 바로 입력한다: Claude Code 가 하던 일 사이에 이어서 본다."""
-    def __init__(self): self.typing, self.told, self.asked = asyncio.Lock(), None, 0      # asked: 답을 기다리는 일의 수
+    def __init__(self): self.typing, self.told, self.asked, self.briefed = asyncio.Lock(), None, 0, ""      # asked: 답을 기다리는 일의 수
+
+    async def note(self):
+        """첫 일에 붙일 말(NOTE). 이미 알려 줬으면 빈 글. 새 대화나 새 전화이거나 창의 Claude 가 새 대화를 시작했으면(/clear) 다시 알려 준다."""
+        sid = (await session()).get("sessionId") or "?"
+        if sid == self.briefed: return ""
+        self.briefed = sid
+        return f" ({NOTE})"
 
     async def show(self, task, text):
         """ask_quick 이 찾은 것을 원래 창에도 보여 주게 한다. 통화로 맡긴 일의 답과 섞이지 않게, 쉴 때 부탁한다."""
@@ -132,7 +145,7 @@ class Claude:
         if not await is_claude(): return "터미널에서 Claude 가 돌고 있지 않다"
         async with self.typing:
             mark = "[Call %s]" % time.strftime("%H:%M:%S")
-            await run("tmux", "send-keys", "-t", TARGET, "-l", "--", f"{mark} {task} (Live call: short spoken answer in the same language. Show evidence of changes here. Agents: {parallel.SHOW} unless the user chose otherwise.)")
+            await run("tmux", "send-keys", "-t", TARGET, "-l", "--", f"{mark} {task}{await self.note()}")
             await asyncio.sleep(0.3)
             await run("tmux", "send-keys", "-t", TARGET, "Enter")
             log.info("job %s %s", mark, task); start = time.monotonic()
@@ -222,11 +235,18 @@ async def someone():
 
 
 # ── 대화 ────────────────────────────────────────────────
+async def calls():
+    """지금 마이크를 이은 전화들의 번호(sink-input). rtc-audio-phone 이 붙인 이름으로 안다. 못 읽으면 None."""
+    sinks = dict(l.split("\t")[:2] for l in (await run("pactl", "list", "short", "sinks")).splitlines() if "\t" in l)
+    try: return {i["index"] for i in json.loads(await run("pactl", "-f", "json", "list", "sink-inputs"))
+                 if sinks.get(str(i["sink"])) == MIC_SINK and i["properties"].get("application.name") == "rtc-audio-phone"}
+    except (ValueError, KeyError, TypeError): return None
+
 class Live:
     def __init__(self):
         self.client = live_model.client(Path(__file__).resolve().parent, MODEL)
         self.claude, self.quick_claude, self.player, self.phone = Claude(), parallel.Parallel(QUICK_STYLE, pane=TARGET), Player(), Phone()
-        self.ended = 0.0
+        self.ended, self.calls = 0.0, set()
         self.session, self.ready, self.handle, self.jobs, self.said = None, asyncio.Event(), None, set(), {"나": "", "피클": ""}
         self.prompt = PROMPT.read_text()      # 파일이 없으면 켤 때 바로 안다
         self.tell, self.words, self.loud, self.wrote = asyncio.Lock(), 0, 0.0, 0.0      # 피클이 말한 글자 수, 사용자 소리·말이 마지막으로 있던 때
@@ -327,12 +347,16 @@ class Live:
 
     async def gone(self):
         miss = 0
-        while miss < 3: await asyncio.sleep(1); miss = 0 if await someone() else miss + 1
+        while miss < 3:
+            if (now := await calls()) is not None:
+                if now - self.calls: self.claude.briefed = ""; log.info("phone connected")      # 새 전화면 터미널의 Claude 에게 다시 한 번 알려 준다
+                self.calls = now
+            await asyncio.sleep(1); miss = 0 if await someone() else miss + 1
 
     async def talk(self):
         """누가 이어져 있는 동안의 대화 하나. 접속은 10분쯤마다 끊기므로 이어서 다시 접속한다."""
         back = self.handle is not None and time.monotonic() - self.ended < RESUME_SEC
-        if not back: self.handle = None
+        if not back: self.handle, self.claude.briefed = None, ""
         fails, hello, self.prompt = 0, True, PROMPT.read_text()
         gone, play = asyncio.create_task(self.gone()), asyncio.create_task(self.player.run())
         try:

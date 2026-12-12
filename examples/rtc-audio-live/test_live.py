@@ -59,7 +59,7 @@ async def main(target, out):
         if out:
             with wave.open(out, "wb") as w: w.setnchannels(1); w.setsampwidth(2); w.setframerate(16000); w.writeframes(bytes(heard))
     done = next((i for i, l in enumerate(log) if " done [" in l), len(log))
-    res.append(("맡긴 일의 결과를 말로 전한다", any("Pickle:" in l and re.search(r"파일|개", l) for l in log[done:]), ""))
+    res.append(("맡긴 일의 결과를 말로 전한다", any("Genie:" in l and re.search(r"파일|개", l) for l in log[done:]), ""))
     for n, ok, x in res: print("✓" if ok else "✗", n, x)
     return all(ok for _, ok, _ in res)
 

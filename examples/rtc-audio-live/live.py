@@ -34,13 +34,14 @@ RESUME_SEC = 120                              # 끊긴 뒤 이 안에 다시 이
 CALL_GAP, CALLS_PER_HOUR = 60, 5              # 전화를 다시 걸 수 있는 간격(초), 한 시간에 걸 수 있는 횟수
 KEYS = ["Enter", "Escape", "Up", "Down", "Left", "Right", "Tab", "Space", *"123456789"]
 log = logging.getLogger("live")      # 기록과 터미널에 넣는 글은 사용자가 쓰는 말과 상관없이 영어로 쓴다. 말한 내용과 맡긴 일만 그대로
-LABEL = {"나": "Me", "피클": "Pickle"}      # 기록에 적는 이름. rtc-audio-live status 가 이 줄을 뺀다
+LABEL = {"나": "Me", "지니": "Genie"}      # 기록에 적는 이름. rtc-audio-live status 가 이 줄을 뺀다
 
 PROMPT = Path(E("PROMPT", "") or Path(__file__).resolve().parent / "prompt.md")      # 라이브 모델에게 주는 말. 새 대화마다 다시 읽는다
 # 터미널의 Claude 에게 주는 말. 대화마다, 새 전화마다 첫 일에 한 번만 붙인다. 에이전트 모드는 여기 적힌 것이 기본이고, 통화에서 말로 바꿀 수 있다
 NOTE = " ".join(f"""Live call: from now on, [Call …] marks what the user says on a call.
 Answer short and speakable, in the language of the job. Never put secrets in the answer: it is read aloud by another model.
 Show evidence of changes here.
+Skills this needs: pickle and auto-login. Load them now if this conversation has not yet.
 The words went through speech recognition: if a job looks garbled, or deletes, sends or pays something, ask back first.
 Agents: {parallel.SHOW} unless the user chose otherwise.""".split())
 
@@ -247,9 +248,9 @@ class Live:
         self.client = live_model.client(Path(__file__).resolve().parent, MODEL)
         self.claude, self.quick_claude, self.player, self.phone = Claude(), parallel.Parallel(QUICK_STYLE, pane=TARGET), Player(), Phone()
         self.ended, self.calls = 0.0, set()
-        self.session, self.ready, self.handle, self.jobs, self.said = None, asyncio.Event(), None, set(), {"나": "", "피클": ""}
+        self.session, self.ready, self.handle, self.jobs, self.said = None, asyncio.Event(), None, set(), {"나": "", "지니": ""}
         self.prompt = PROMPT.read_text()      # 파일이 없으면 켤 때 바로 안다
-        self.tell, self.words, self.loud, self.wrote = asyncio.Lock(), 0, 0.0, 0.0      # 피클이 말한 글자 수, 사용자 소리·말이 마지막으로 있던 때
+        self.tell, self.words, self.loud, self.wrote = asyncio.Lock(), 0, 0.0, 0.0      # 지니가 말한 글자 수, 사용자 소리·말이 마지막으로 있던 때
 
     def config(self):
         return types.LiveConnectConfig(
@@ -338,9 +339,9 @@ class Live:
                 if c.interrupted: self.player.clear(); self.flush()
                 if c.input_transcription and c.input_transcription.text:
                     self.wrote = time.monotonic()
-                    if c.input_transcription.text.strip(): self.flush("피클")      # Qwen 은 빈 글로 온다
+                    if c.input_transcription.text.strip(): self.flush("지니")      # Qwen 은 빈 글로 온다
                     self.said["나"] += c.input_transcription.text
-                if c.output_transcription and c.output_transcription.text: self.flush("나"); self.said["피클"] += c.output_transcription.text; self.words += len(c.output_transcription.text)
+                if c.output_transcription and c.output_transcription.text: self.flush("나"); self.said["지니"] += c.output_transcription.text; self.words += len(c.output_transcription.text)
                 for part in (c.model_turn.parts or []) if c.model_turn else []:
                     if part.inline_data: self.player.buf += part.inline_data.data
                 if c.turn_complete: self.flush()
@@ -365,7 +366,7 @@ class Live:
                     async with self.client.aio.live.connect(model=MODEL, config=self.config()) as s:
                         self.session = s; self.ready.set(); log.info("session open (%s, %s)", "resumed" if self.handle else "new conversation", MODEL)
                         if hello or not self.handle:
-                            await s.send_realtime_input(text="(끊겼다가 다시 연결됐다. 다시 연결됐다고만 짧게 말해라)" if back and self.handle else "(방금 연결됐다. '안녕하세요, 피클이에요.'라고만 말하고 기다려라)")
+                            await s.send_realtime_input(text="(끊겼다가 다시 연결됐다. 다시 연결됐다고만 짧게 말해라)" if back and self.handle else "(방금 연결됐다. '안녕하세요, 지니예요.'라고만 말하고 기다려라)")
                         hello = False
                         tasks = [asyncio.create_task(self.listen(s)), asyncio.create_task(self.hear(s))]
                         try: done, _ = await asyncio.wait([*tasks, gone], return_when=asyncio.FIRST_COMPLETED)

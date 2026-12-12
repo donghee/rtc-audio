@@ -35,8 +35,8 @@ async def model():
     async with L.client.aio.live.connect(model=live.MODEL, config=L.config()) as s:
         L.session = s; L.ready.set(); out = L.flush
         def flush(*w):
-            if t := L.said["피클"].strip(): log.append("피클: " + t)
-            L.said.update({"나": "", "피클": ""}); L.player.clear()
+            if t := L.said["지니"].strip(): log.append("지니: " + t)
+            L.said.update({"나": "", "지니": ""}); L.player.clear()
         L.flush = flush
         async def mic():
             while True: await s.send_realtime_input(audio=types.Blob(data=bytes(1280), mime_type="audio/pcm;rate=16000")); await asyncio.sleep(.04)

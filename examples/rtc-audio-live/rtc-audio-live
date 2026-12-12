@@ -35,7 +35,7 @@ case "$1" in
   stop)
     if running; then kill "$(cat "$PIDF")"; for _ in $(seq 50); do running || break; sleep 0.1; done; fi
     rm -f "$PIDF"; quiet_off; echo "Off. Back to Claude voice input and reading answers aloud" ;;
-  status|"") running && { echo "On"; grep -av -e ' Me: ' -e ' Pickle: ' -e ' 나: ' -e ' 피클: ' "$LOG" | tail -3; } || echo "Off" ;;
+  status|"") running && { echo "On"; grep -av -e ' Me: ' -e ' Genie: ' -e ' Pickle: ' -e ' 나: ' -e ' 피클: ' "$LOG" | tail -3; } || echo "Off" ;;
   log) tail -n 40 -f "$LOG" ;;
   *) sed -n '2,9p' "$0"; exit 1 ;;
 esac

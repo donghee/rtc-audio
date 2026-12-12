@@ -93,7 +93,7 @@ html,body{margin:0;height:100%%;background:#000;overflow:hidden}body{display:fle
 <button type="button" id="kb" aria-label="keyboard"><svg width="22" height="16" viewBox="0 0 22 16"
  fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><rect x="1" y="1" width="20" height="14" rx="2.5"/>
  <path d="M5.5 5h0M9 5h0M12.5 5h0M16 5h0M5.5 8.5h0M9 8.5h0M12.5 8.5h0M16 8.5h0M7 12h8"/></svg></button></div>
-<form id="k" autocomplete="off"><input id="ki" placeholder="한글 입력 → Enter" autocapitalize="off" autocorrect="off"
+<form id="k" autocomplete="off"><input id="ki" placeholder="Type here → Enter" autocapitalize="off" autocorrect="off"
  spellcheck="false" enterkeyhint="send"></form><script type="module">
 import {Terminal} from './v/xterm.mjs';
 import {FitAddon} from './v/addon-fit.mjs';
@@ -143,9 +143,13 @@ connect();term.focus();
 CSS = """#f{border:0;width:100%;flex:1;background:#000}
 body{display:flex;flex-direction:column}#t{height:auto;padding:1rem 0 .6rem}
 #c{width:4.5rem;height:4.5rem;font-size:1.8rem}#s{margin-top:.5rem}#i,#h{display:none}
+#t{display:grid;grid-template-columns:auto auto;justify-content:center;align-content:center;justify-items:center;column-gap:1.2rem;padding:1rem}
+#n{grid-column:2;grid-row:1/3;align-self:center;margin:0;max-width:21rem;font-size:.95rem;line-height:1.5;color:#bbb;text-align:left}#n b{color:#fff}
 """
 PAGE = (rtc.PAGE
+        .replace("<title>RTC Audio</title>", "<title>RTC Audio Term</title>", 1)
         .replace("</style>", CSS + "</style>", 1)
+        .replace('<div id="s">Tap to connect</div>', '<div id="s">Tap to connect</div><p id="n"><b>Speak after the rising chime.</b> It is not always listening.</p>', 1)
         .replace('<audio id="a"', '<iframe id="f" title="terminal" src="/tty/"></iframe>\n<audio id="a"', 1))
 
 

@@ -36,23 +36,25 @@ body{display:flex;flex-direction:column}
 #t:focus-visible{outline:2px solid #8ab4f8;outline-offset:-4px}
 #s{margin-top:.6rem;font-size:1rem;color:#999;min-height:1.3em;font-variant-numeric:tabular-nums}.on #s{color:#eee}
 #r{display:flex;align-items:center;justify-content:center;gap:1.2rem;padding:0 1rem}#t{flex:none}
-#n{margin:0;max-width:21rem;font-size:.95rem;line-height:1.5;color:#bbb;word-break:keep-all}#n b{color:#fff}
+#n{margin:0;max-width:21rem;font-size:.95rem;line-height:1.5;color:#bbb;}#n b{color:#fff}
+.busy #c{background:#b26a00;color:#fff;box-shadow:0 0 0 .4rem rgba(255,159,10,.22)}.busy #s{color:#ffb340}
 #f{border:0;width:100%;flex:1;min-height:0;background:#000}
 </style></head>
 <body><div id="r"><a id="t"><div id="c"><svg width="34" height="34" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path
  d="M6.6 10.8a15 15 0 0 0 6.6 6.6l2.2-2.2a1 1 0 0 1 1-.25 11.4 11.4 0 0 0 3.6.57 1 1 0 0 1 1 1V20a1 1 0 0 1-1 1A17 17 0 0 1 3 4a1 1 0 0 1 1-1h3.5a1 1 0 0 1 1 1c0 1.25.2 2.45.57 3.57a1 1 0 0 1-.25 1z"/></svg></div>
 <div id="s" role="status">Checking…</div></a>
-<p id="n"><b>올라가는 ‘띠릭’ 소리가 나면</b> 그때 말씀하세요. 계속 듣고 있지는 않아요.</p></div>
+<p id="n"><b>Speak after the rising chime.</b> It is not always listening.</p></div>
 <iframe id="f" title="terminal" src="/tty/"></iframe>
 <script>
 // 전화를 받을 준비가 됐을 때만 원을 tel: 링크로 만든다. 준비가 안 됐을 때 걸면 아무도 받지 않기 때문
 const t=document.getElementById('t'),s=document.getElementById('s');
-function show(on,text,number){t.className=on?'on':'';s.textContent=text;
+function show(on,text,number,busy){t.className=on?'on':busy?'busy':'';s.textContent=text;
   if(on)t.href='tel:'+number;else t.removeAttribute('href');}
 async function check(){
   try{const r=await fetch('/phone',{cache:'no-store'});if(!r.ok)throw 0;const p=await r.json();
     if(!p.number)show(false,'No phone number yet · run rtc-audio-phone setup');
     else if(!p.ready)show(false,p.display+' · not answering');
+    else if(p.busy)show(false,'On a call · '+p.display,null,true);   // 한 번에 한 통화만 받는다
     else show(true,'Call '+p.display,p.number);
   }catch(e){show(false,'Server not reachable');}
 }
@@ -71,6 +73,16 @@ def ready():
         return False
 
 
+def busy():
+    """지금 통화 중인가: 중계 서버(phone_server.py)의 포트에 이어진 연결이 있는지 본다."""
+    port = ":%04X" % int(os.environ.get("RTC_AUDIO_PHONE_PORT") or 8792)
+    try:
+        with open("/proc/net/tcp") as f:
+            return any(x[1].endswith(port) and x[3] == "01" for x in map(str.split, f))      # 01: ESTABLISHED
+    except OSError:
+        return False
+
+
 async def index(request):
     return web.Response(text=PAGE, content_type="text/html")
 
@@ -78,7 +90,7 @@ async def index(request):
 async def phone(request):
     n = auth.kat()["number"]
     display = "%s-%s-%s" % (n[:3], n[3:-4], n[-4:]) if len(n) >= 10 else n
-    return web.json_response({"number": n, "display": display, "ready": ready()})
+    return web.json_response({"number": n, "display": display, "ready": ready(), "busy": busy()})
 
 
 @web.middleware

@@ -1,6 +1,6 @@
 ---
 name: talk-to-genie
-description: Use a web browser (phone, tablet or another computer) as a Linux speaker and microphone over WebRTC with the `talk-to-genie` command (PipeWire virtual devices RTC-Speaker / RTC-Mic). Use when the user wants to hear Linux audio in a browser or on their phone, use a browser's microphone as a Linux microphone, route Linux sound to/from a browser, or asks about "talk-to-genie", "TalkToGenie", "토크 투 지니", "rtc-audio" (its old name), "RTC-Speaker", "RTC-Mic", "폰으로 소리", "폰 마이크", "휴대폰 스피커", or wants a live voice conversation ("라이브 켜 줘", "talk-to-genie live", "rtc-audio live", "실시간으로 대화하자"), or wants Claude to place a phone call ("전화 걸어 줘", "나한테 전화해 줘", "010-…로 전화해 줘").
+description: Use a web browser (phone, tablet or another computer) as a Linux speaker and microphone over WebRTC with the `talk-to-genie` command (PipeWire virtual devices RTC-Speaker / RTC-Mic). Use when the user wants to hear Linux audio in a browser or on their phone, use a browser's microphone as a Linux microphone, route Linux sound to/from a browser, or asks about "talk-to-genie", "rtc-audio" (its old name), "RTC-Speaker", "RTC-Mic", "폰으로 소리", "폰 마이크", "휴대폰 스피커", or wants a live voice conversation ("라이브 켜 줘", "talk-to-genie live", "rtc-audio live", "실시간으로 대화하자"), or wants Claude to place a phone call ("전화 걸어 줘", "나한테 전화해 줘", "010-…로 전화해 줘").
 ---
 
 # talk-to-genie

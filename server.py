@@ -232,4 +232,7 @@ def run(app):
 
 
 if __name__ == "__main__":
-    run(make_app())
+    import voice_tap
+    app = make_app()    # rtc-audio start 를 실행한 tmux 창이 Claude 창이면, 마이크가 연결될 때 녹음을 켠다 (끄기: RTC_AUDIO_VOICE_TAP=0)
+    app.middlewares.append(voice_tap.on_webrtc(voice_tap.find("RTC_AUDIO_VOICE_TAP"), os.environ.get("TMUX_PANE", ""), log, pcs))
+    run(app)

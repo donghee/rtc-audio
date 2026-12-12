@@ -3,6 +3,7 @@
 # and auto-send when the dictated text stays the same for a moment.
 #
 #   claude-voice-tap [%pane]   Space in that pane: starts recording, or stops it and sends. The pane is saved.
+#   claude-voice-tap on [%pane]  make sure it is recording: Space only if it is not (never stops or sends)
 #   claude-voice-tap done      stop the auto-send watcher (call it from the UserPromptSubmit hook)
 #   claude-voice-tap status    recording / idle for the saved pane
 #
@@ -48,10 +49,11 @@ watch(){   # wait for recording; while it runs, press Space once the text has be
   rm -f "$STATE"; [ "$(cat "$WATCH" 2>/dev/null)" = "$BASHPID" ] && rm -f "$WATCH"
 }
 
+ON=; [ "$1" = on ] && { ON=1; shift; }
 case "$1" in
   done) watch_stop; exit 0;;
   status) p=$(cat "$PANE_FILE" 2>/dev/null); [ -n "$p" ] && snap "$p" && recording && echo recording || echo idle; exit 0;;
-  -h|--help) sed -n '2,10p' "$0"; exit 0;;
+  -h|--help) sed -n '2,11p' "$0"; exit 0;;
 esac
 pane=${1:-$(cat "$PANE_FILE" 2>/dev/null)}
 [ -n "$pane" ] || { echo "no pane: claude-voice-tap %N" >&2; exit 1; }
@@ -59,7 +61,10 @@ pane=${1:-$(cat "$PANE_FILE" 2>/dev/null)}
 echo "$pane" > "$PANE_FILE"   # saved only once it is a claude pane
 
 snap "$pane"
-if recording; then
+if recording && [ -n "$ON" ]; then
+  kill -0 "$(cat "$WATCH" 2>/dev/null)" 2>/dev/null && exit 0   # already recording and watched: leave it alone
+  ( watch "$pane" ) >/dev/null 2>&1 & echo $! > "$WATCH"; disown
+elif recording; then
   tmux send-keys -t "$pane" Space                   # stop and send; the watcher sees REC go away and exits
 else
   watch_stop; tmux send-keys -t "$pane" Space        # start recording

@@ -30,7 +30,7 @@ $LAST" 2>>"$LOG")
   [ -f ~/.claude/tts-no-autotap ] && exit 0
   [ -n "$TMUX_PANE" ] || exit 0
   jq -e '.voice.enabled == true and .voice.mode == "tap"' ~/.claude/settings.json >/dev/null 2>&1 || exit 0
-  "$DIR/claude-voice-tap" "$TMUX_PANE" >>"$LOG" 2>&1
+  "$DIR/claude-voice-tap" on "$TMUX_PANE" >>"$LOG" 2>&1
 ) </dev/null >/dev/null 2>&1 &
 disown
 exit 0

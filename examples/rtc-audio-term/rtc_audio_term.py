@@ -20,9 +20,8 @@ TARGET = os.environ.get("RTC_AUDIO_TERM_TARGET", "")
 READONLY = os.environ.get("RTC_AUDIO_TERM_READONLY") == "1"
 # 페이지에서 원을 눌러 마이크까지 연결되면 대상 창에서 claude-voice-tap 을 실행해 Claude 음성 입력(녹음)을 바로 켠다.
 # 끄기: RTC_AUDIO_TERM_VOICE_TAP=0. 다른 실행 파일: RTC_AUDIO_TERM_VOICE_TAP=<경로>
-VOICE_TAP = os.environ.get("RTC_AUDIO_TERM_VOICE_TAP") or __import__("shutil").which("claude-voice-tap") or ""
-if VOICE_TAP == "0":
-    VOICE_TAP = ""
+import voice_tap  # 전화와 기본 페이지도 같이 쓰는 파일
+VOICE_TAP = voice_tap.find("RTC_AUDIO_TERM_VOICE_TAP")
 
 # xterm.js 와 애드온: 버전을 고정해 npm 저장소에서 처음 한 번 받아 vendor/ 에 둔다(폰은 인터넷 없이도 연다).
 # 이미지 애드온의 Kitty 그래픽 지원은 아직 베타판에만 있다.
@@ -225,33 +224,7 @@ async def term_ws(request):
     return ws
 
 
-async def voice_tap_later(peer):
-    """연결이 자리 잡을 때를 기다렸다가, 할 일이 "녹음 시작"일 때만 claude-voice-tap 을 실행한다.
-    이미 녹음 중이면(누르면 끝내고 보냄) 또는 입력칸에 친 글이 있으면(누르면 그 글을 보냄) 건너뛴다."""
-    await asyncio.sleep(3)
-    async def run(*args):
-        p = await asyncio.create_subprocess_exec(VOICE_TAP, *args, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT)
-        out, _ = await p.communicate()
-        return p.returncode, out.decode(errors="replace").strip()
-    rc, plan = await run("--dry-run", TARGET)
-    if rc != 0 or "할 일: start" not in plan:
-        rtc.log.info("voice-tap %s: 건너뜀 (%s)", peer, plan.splitlines()[-1][:80] if plan else rc)
-        return
-    rc, out = await run(TARGET)
-    rtc.log.info("voice-tap %s: 녹음 시작 (exit %s)", peer, rc)
-
-
-@web.middleware
-async def voice_tap_on_connect(request, handler):
-    resp = await handler(request)
-    if VOICE_TAP and TARGET and not READONLY and request.method == "POST" and request.path == "/offer" and resp.status == 200:
-        try:
-            mic = (await request.json()).get("mic")
-        except Exception:
-            mic = False
-        if mic:   # 마이크를 연결한 접속에만 (듣기만 하는 접속은 녹음을 켜지 않는다)
-            asyncio.ensure_future(voice_tap_later(request.remote))
-    return resp
+voice_tap_on_connect = voice_tap.on_webrtc("" if READONLY else VOICE_TAP, TARGET, rtc.log, rtc.pcs)
 
 
 if __name__ == "__main__":

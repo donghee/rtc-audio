@@ -88,7 +88,7 @@ Replace `/path/to/rtc-audio` with where you cloned this repository.
 | Piece | What it does |
 |---|---|
 | `voice` tap mode | Space on an empty input starts recording; Space again stops and sends. |
-| Stop hook `tts-on-stop.sh` | Rewrites the last answer as 2–3 spoken sentences with `claude -p --model haiku`, plays them with `mpv`, then runs `claude-voice-tap $TMUX_PANE` so recording starts again. A newer answer cuts off the one being read. |
+| Stop hook `tts-on-stop.sh` | Rewrites the last answer as 2–3 spoken sentences with `claude -p --model haiku`, plays them with `mpv`, then runs `claude-voice-tap on $TMUX_PANE` so recording starts again. A newer answer cuts off the one being read. |
 | UserPromptSubmit `claude-voice-tap done` | Stops the auto-send watcher once a prompt is sent. |
 | `statusline.sh` | Shows the auto-send countdown: a circle that fills while the dictated text stays unchanged. |
 
@@ -113,6 +113,7 @@ two lines above the input line (`❯`) while recording.
 ```bash
 claude/claude-voice-tap %0       # Space in pane %0: start recording, or stop and send. Saves %0
 claude/claude-voice-tap          # the same in the saved pane
+claude/claude-voice-tap on %0    # make sure it is recording: Space only if it is not (never stops or sends)
 claude/claude-voice-tap status   # recording / idle
 claude/claude-voice-tap done     # stop the auto-send watcher
 ```
@@ -137,10 +138,12 @@ claude/claude-voice-tap done     # stop the auto-send watcher
 Reload the page after `start` or `stop`; both restart the server and drop the audio connection.
 The terminal reconnects by itself after a restart.
 
-When you tap the circle and the microphone connects, the server runs `claude-voice-tap` on the target pane 3 s later,
-so Claude's voice input starts recording right away. It does so only when `claude-voice-tap --dry-run` says it would
-start recording: if it is already recording (tapping would stop and send) or there is typed text in the input box
-(tapping would send it), it skips. Off: `RTC_AUDIO_TERM_VOICE_TAP=0`; another script: `RTC_AUDIO_TERM_VOICE_TAP=<path>`.
+When you tap the circle and the microphone connects, the server turns on Claude's voice input in the target pane
+(`voice_tap.py` in the repo root, shared with the plain page and rtc-audio-phone). It checks `claude-voice-tap --dry-run` first:
+not recording → Space, then it checks that recording really started and tries again (3 times at most); already recording → no key,
+only the start chime; typed text in the input box (tapping would send it) → waits up to 30 s for it to clear.
+The simple `claude/claude-voice-tap` here has no `--dry-run`, so this needs a script that prints `할 일: start|stop|send`.
+Off: `RTC_AUDIO_TERM_VOICE_TAP=0`; another script: `RTC_AUDIO_TERM_VOICE_TAP=<path>`.
 
 ## Pictures in the terminal
 

@@ -1,10 +1,12 @@
-# rtc-audio
+# TalkToGenie
 
 **An experiment in using audio as the interface to [Claude Code](https://claude.com/claude-code).**
 Claude Code runs in a tmux pane on a Linux machine; you talk to it and hear its answers from somewhere else: a browser on your phone,
 an ordinary phone call, or a live voice model that talks with you while Claude works.
 
-All of these share one base, `rtc-audio` itself: it turns a web browser into a **speaker and microphone for Linux** over WebRTC.
+The project was called `rtc-audio` before. The examples keep that name, and `./rtc-audio` is a link to `./talktogenie`, so the old command still works.
+
+All of these share one base, `talktogenie` itself: it turns a web browser into a **speaker and microphone for Linux** over WebRTC.
 No app to install: open a page in Safari/Chrome on the same network and tap once. It works without Claude Code too, for any Linux program.
 
 - Linux sees an output device **RTC-Speaker** and an input device **RTC-Mic** (PipeWire / PulseAudio virtual devices).
@@ -29,32 +31,32 @@ Each one tries a different way of talking to Claude Code:
 ## Usage
 
 ```bash
-./rtc-audio start    # create RTC-Speaker / RTC-Mic and start the server (:8790 http, :8791 https)
-./rtc-audio all      # make RTC-Speaker / RTC-Mic the default output / input
-./rtc-audio local    # switch defaults back to the original devices
-./rtc-audio term     # /term: the page with a tmux terminal; / stays the plain page (stop: ./rtc-audio term stop)
-./rtc-audio phone    # answer a 070 number and serve /phone (stop: ./rtc-audio phone stop)
-./rtc-audio phone call <number>   # call an allowed number from the 070 number
-./rtc-audio live     # /live: talk with Gemini Live, Claude Code does the work (stop: ./rtc-audio live stop)
-./rtc-audio test     # play a 2 s test tone on RTC-Speaker
-./rtc-audio status
-./rtc-audio stop     # stop the server and remove the virtual devices
+./talktogenie start    # create RTC-Speaker / RTC-Mic and start the server (:8790 http, :8791 https)
+./talktogenie all      # make RTC-Speaker / RTC-Mic the default output / input
+./talktogenie local    # switch defaults back to the original devices
+./talktogenie term     # /term: the page with a tmux terminal; / stays the plain page (stop: ./talktogenie term stop)
+./talktogenie phone    # answer a 070 number and serve /phone (stop: ./talktogenie phone stop)
+./talktogenie phone call <number>   # call an allowed number from the 070 number
+./talktogenie live     # /live: talk with Gemini Live, Claude Code does the work (stop: ./talktogenie live stop)
+./talktogenie test     # play a 2 s test tone on RTC-Speaker
+./talktogenie status
+./talktogenie stop     # stop the server and remove the virtual devices
 ```
 
 Open `http://<linux-ip>:8790` in a browser and tap the circle to listen.
 
 ### Default devices: `all` and `local`
 
-- `rtc-audio all` makes **RTC-Speaker** the default output and **RTC-Mic** the default input, so every app (and new audio streams) uses the browser.
+- `talktogenie all` makes **RTC-Speaker** the default output and **RTC-Mic** the default input, so every app (and new audio streams) uses the browser.
   The previous defaults are saved in `prev-default-sink` / `prev-default-source` next to the script. Running `all` again keeps the original devices; it never saves RTC itself.
-- `rtc-audio local` restores the saved output and input and deletes the saved files. `rtc-audio stop` does the same before removing the virtual devices.
+- `talktogenie local` restores the saved output and input and deletes the saved files. `talktogenie stop` does the same before removing the virtual devices.
 - PipeWire (WirePlumber) applies a default-device change a moment later, so the script waits (up to 2 s) until the new default is actually visible before reporting.
 - Streams that are already playing stay on their current device; only new streams follow the default.
-- If no browser is connected while `all` is active, Linux audio goes nowhere. Reconnect the page or run `rtc-audio local`.
+- If no browser is connected while `all` is active, Linux audio goes nowhere. Reconnect the page or run `talktogenie local`.
 
 ### Virtual devices
 
-`rtc-audio start` creates three PipeWire/PulseAudio devices with `pactl load-module`:
+`talktogenie start` creates three PipeWire/PulseAudio devices with `pactl load-module`:
 
 | Name | Kind | Shown as | Role |
 |---|---|---|---|
@@ -62,8 +64,8 @@ Open `http://<linux-ip>:8790` in a browser and tap the circle to listen.
 | `rtc_mic_sink` | null sink | RTC-Mic-Sink | The browser's microphone is played into it. |
 | `rtc_mic` | remap source of `rtc_mic_sink.monitor` | RTC-Mic | Input that apps record from. |
 
-- They are not persistent: after a reboot or a PipeWire restart, run `rtc-audio start` again (and `rtc-audio all` if you want them as defaults).
-- `rtc-audio stop` restores the saved defaults and unloads the three modules.
+- They are not persistent: after a reboot or a PipeWire restart, run `talktogenie start` again (and `talktogenie all` if you want them as defaults).
+- `talktogenie stop` restores the saved defaults and unloads the three modules.
 - To remove them by hand:
 
   ```bash
@@ -76,7 +78,7 @@ Open `http://<linux-ip>:8790` in a browser and tap the circle to listen.
 Browsers only allow the microphone on https. Create a local certificate once:
 
 ```bash
-./rtc-audio cert     # local CA limited (name constraints) to this host's name/IP; the CA key is deleted right after signing
+./talktogenie cert     # local CA limited (name constraints) to this host's name/IP; the CA key is deleted right after signing
 ```
 
 Then on the browser's device (iPhone example):
@@ -88,11 +90,11 @@ Then on the browser's device (iPhone example):
 ## Using it from another program
 
 `server.py` can be imported: `make_app(page)` returns the aiohttp app with the audio routes, `run(app)` serves it on the http/https ports.
-`RTC_AUDIO_SERVER=<file> rtc-audio start` runs that file instead of `server.py`.
+`RTC_AUDIO_SERVER=<file> talktogenie start` runs that file instead of `server.py`.
 
 The pages in [`examples`](#examples) are built this way.
 
-`rtc-audio term` and `rtc-audio phone` serve `/`, `/term`, `/phone` and `/live` from one server without a login: anyone who can reach the port can
+`talktogenie term` and `talktogenie phone` serve `/`, `/term`, `/phone` and `/live` from one server without a login: anyone who can reach the port can
 type into the terminal. Put a password in front of it before you expose it through a reverse proxy.
 
 ## Notes

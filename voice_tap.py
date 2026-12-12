@@ -1,4 +1,4 @@
-"""소리가 연결되면 Claude Code 음성 입력(녹음)을 켠다. rtc-audio 의 /, /term 과 070 전화가 모두 이 파일을 쓴다."""
+"""소리가 연결되면 Claude Code 음성 입력(녹음)을 켠다. talktogenie 의 /, /term 과 070 전화가 모두 이 파일을 쓴다."""
 import asyncio, logging, os, shutil
 from pathlib import Path
 
